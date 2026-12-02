@@ -291,7 +291,7 @@
       pins.forEach(function (p) {
         var g = p.g;
         var off = g.hosts.length - g.on;
-        var flags = (g.dim ? ' dim' : '') + (g.code === picked ? ' sel' : '') + (g.code === lit ? ' hl' : '');
+        var flags = (g.dim ? ' dim' : '') + (g.code === picked ? ' sel' : '') + (g.code === lit ? ' lit' : '');
         var lost = !p.box || p.box.lost ? ' lost' : '';
         if (p.mark) GT.setAttr(p.mark, 'class', 'ct ' + g.state + flags);
         GT.setAttr(p.btn, 'class', 'pin-a ' + g.state + (p.mark ? '' : ' solo') + flags);

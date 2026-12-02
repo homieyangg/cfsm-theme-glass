@@ -194,9 +194,9 @@ b.v.bad { color: var(--qt4); }
 .summary { display: grid; grid-template-columns: repeat(16, minmax(0, 1fr)); }
 .sum { min-width: 0; padding: 18px var(--pad) 16px; border-left: 1px solid var(--rule); }
 .sum:first-child { border-left: 0; }
-.s2 { grid-column: span 2; }
-.s3 { grid-column: span 3; }
-.s4 { grid-column: span 4; }
+.sp2 { grid-column: span 2; }
+.sp3 { grid-column: span 3; }
+.sp4 { grid-column: span 4; }
 .big { margin-top: 14px; font-size: 44px; line-height: 1; font-weight: 400; letter-spacing: -0.025em; white-space: nowrap; color: var(--t1); }
 .big b { font-family: inherit; font-size: inherit; font-weight: 400; }
 .big b.zero { color: var(--t4); }
@@ -220,7 +220,7 @@ b.v.bad { color: var(--qt4); }
 .ct.part { fill: var(--fill-part); stroke: var(--line-part); }
 .ct.off { fill: var(--fill-off); stroke: var(--line-off); }
 .ct.dim { opacity: 0.38; }
-.ct:is(.sel, .hl) { stroke: var(--accent); stroke-width: 1.4px; }
+.ct:is(.sel, .lit) { stroke: var(--accent); stroke-width: 1.4px; }
 .stems line { stroke: var(--t4); stroke-width: 1px; }
 .stems line.dim { opacity: 0.4; }
 .stems line.lost { display: none; }
@@ -229,13 +229,13 @@ b.v.bad { color: var(--qt4); }
 .pin-a::before { content: ""; position: absolute; inset: -6px; }
 /* A place too small for an outline is marked by its dot alone, so the dot gets a ring in the state colour. */
 .pin-a.solo { box-shadow: 0 0 0 1px var(--tone); }
-.pin-a:is(.sel, .hl) { border-color: var(--accent); }
+.pin-a:is(.sel, .lit) { border-color: var(--accent); }
 .pin-a.dim, .pin-l.dim { opacity: 0.4; }
 .pin-l { position: absolute; z-index: 1; padding: 0 5px; background: var(--bg); font-size: 11px; line-height: 14px; letter-spacing: 0.04em; white-space: nowrap; color: var(--t2); transform: translate(-50%, -50%); cursor: pointer; }
 .pin-l b { margin-left: 5px; font-family: var(--mono); font-weight: 400; letter-spacing: 0; color: var(--t1); }
 .pin-l:is(.part, .off) b { color: var(--ink); }
 .pin-l.lost { visibility: hidden; }
-.pin-l:is(.sel, .hl) { color: var(--accent); }
+.pin-l:is(.sel, .lit) { color: var(--accent); }
 /* Touch screens keep :hover on the last thing tapped, which would leave a deselected country looking selected. */
 @media (hover: hover) {
   .ct:hover { stroke: var(--accent); }
@@ -516,8 +516,8 @@ html.wall .tr > :first-child { position: static; background: none; }
 }
 @media (max-width: 1180px) {
   .summary { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .s3, .s4 { grid-column: span 2; border-top: 1px solid var(--rule); }
-  .s3:nth-child(4) { border-left: 0; }
+  .sp3, .sp4 { grid-column: span 2; border-top: 1px solid var(--rule); }
+  .sp3:nth-child(4) { border-left: 0; }
   .kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .hero { grid-template-columns: minmax(0, 1fr); }
   .side { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-top: 1px solid var(--rule); border-left: 0; }
@@ -549,8 +549,8 @@ html.wall .tr > :first-child { position: static; background: none; }
   .big { margin-top: 12px; font-size: 30px; }
   .big .u, .big small { margin-left: 5px; font-size: 11px; }
   .sum { padding: 14px var(--pad) 13px; }
-  .s3 { grid-column: span 3; }
-  .s4 { grid-column: span 6; border-left: 0; }
+  .sp3 { grid-column: span 3; }
+  .sp4 { grid-column: span 6; border-left: 0; }
   .ft { margin-top: 11px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpis .sum:nth-child(n + 3) { border-top: 1px solid var(--rule); }
@@ -590,8 +590,8 @@ html.wall .tr > :first-child { position: static; background: none; }
   .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .foot { padding-top: 12px; padding-bottom: 12px; }
 }
-@media (max-width: 699px) {
-  .cards { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 700px) {
+  .cards, .charts { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
   .bar i, .hist { transition: none; }

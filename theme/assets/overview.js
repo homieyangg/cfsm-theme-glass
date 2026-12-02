@@ -228,8 +228,8 @@
     var shown = [];
     var tableNodes = [];
     var sum = {
-      total: stat('主機總數', 's2'), on: stat('線上', 's2'), off: stat('離線', 's2'),
-      up: stat('即時上傳', 's3'), down: stat('即時下載', 's3'), month: stat('本月流量', 's4')
+      total: stat('主機總數', 'sp2'), on: stat('線上', 'sp2'), off: stat('離線', 'sp2'),
+      up: stat('即時上傳', 'sp3'), down: stat('即時下載', 'sp3'), month: stat('本月流量', 'sp4')
     };
     var map = GT.worldMap(pick);
     var matrix = GT.latMatrix({ onPick: pick, onHover: map.mark });
