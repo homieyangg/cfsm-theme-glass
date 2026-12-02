@@ -217,7 +217,7 @@
   GT.priceText = function (s) {
     var p = String(s.price === undefined || s.price === null ? '' : s.price).trim();
     if (p === '') return '';
-    if (p === '0' || p === '-1') return '免費';
+    if (p === '-1' || Number(p) === 0) return '免費';
     var cycle = CYCLES[s.billing_cycle] || '';
     return (s.currency || '') + p + (cycle ? ' / ' + cycle : '');
   };
