@@ -1,185 +1,360 @@
-/* Overview: one sentence of fleet status, then two lists (resources, latency) with a row per host. */
+/* Home: fleet tiles and a dot map on top, group tabs, then one dense card (or table row) per host. */
 (function (w) {
   'use strict';
 
   var GT = w.GT;
   var el = GT.el;
-  var SPARK_W = 76;
-  var SPARK_H = 24;
-
-  var HOST_HTML = '<div class="c-host"><img class="flag" data-f="flag" alt="" hidden>' +
-    '<div class="hn"><div class="nm" data-f="name"></div><div class="sub" data-f="sub"></div></div></div>';
-  var RES_HTML = HOST_HTML + meter('cpu', 'CPU') + meter('ram', '記憶體') + meter('disk', '磁碟') +
-    '<div class="c-net"><span class="lbl">網路</span><span class="nt"><i>↑</i><b data-f="up"></b></span>' +
-    '<span class="nt"><i>↓</i><b data-f="down"></b></span></div>';
-
-  function meter(id, label) {
-    return '<div class="c-m"><div class="m-top"><span class="lbl">' + label + '</span><b class="m-v" data-f="' + id + 'V"></b>' +
-      '<span class="m-d" data-f="' + id + 'D"></span></div><div class="bar"><i data-f="' + id + 'B"></i></div></div>';
-  }
+  var STRIP_CELLS = 20;
+  var NARROW = w.matchMedia ? w.matchMedia('(max-width: 880px)') : null;
+  // Chosen group tab (null = all); kept at module level so it survives a round trip to a host page.
+  var group = null;
 
   function refsOf(root) {
     var r = {};
     Array.prototype.forEach.call(root.querySelectorAll('[data-f]'), function (n) { r[n.getAttribute('data-f')] = n; });
     return r;
   }
-
   function setClass(node, cls) { if (node.className !== cls) node.className = cls; }
+  function nodeHas(s, n) {
+    return GT.probe(s['ping_' + n.key]).state !== 'off' || GT.probe(s['loss_' + n.key]).state !== 'off';
+  }
+  // Per-node latency only belongs on the list when the site has it switched on; that switch is also what makes
+  // the server send the sample windows the strips are drawn from.
+  function nodesOf(list) {
+    if ((GT.state.sysConfig || {}).show_three_net_details !== true) return [];
+    return GT.NODES.filter(function (n) { return list.some(function (s) { return nodeHas(s, n); }); });
+  }
+  function nodeKeys(nodes) { return nodes.map(function (n) { return n.key; }).join(','); }
+  function splitUnit(text) {
+    var i = text.indexOf(' ');
+    return i === -1 ? [text, ''] : [text.slice(0, i), text.slice(i + 1)];
+  }
 
-  function setHost(r, row, s, now, sub) {
-    var online = GT.isOnline(s, now);
+  function meter(id, label) {
+    return '<div class="met"><div class="met-t"><span>' + label + '</span><b data-f="' + id + 'V"></b></div>' +
+      '<div class="bar" data-f="' + id + 'T"><i data-f="' + id + 'B"></i></div><div class="met-d" data-f="' + id + 'D"></div></div>';
+  }
+  function cell(id) {
+    return '<div class="c-m"><div class="m-top"><b data-f="' + id + 'V"></b><span class="m-d" data-f="' + id + 'D"></span></div>' +
+      '<div class="bar"><i data-f="' + id + 'B"></i></div></div>';
+  }
+
+  // Static markup only; every dynamic value goes through textContent.
+  var CARD_HTML = '<div class="card-h"><img class="flag" data-f="flag" alt="" hidden><span class="nm" data-f="name"></span>' +
+    '<img class="osi" data-f="os" alt="" hidden></div>' +
+    '<div class="mets">' + meter('cpu', 'CPU') + meter('ram', '記憶體') + meter('disk', '磁碟') + meter('tf', '本月流量') + '</div>' +
+    '<div class="card-b"><div class="rows" data-f="rows"></div><div class="lats" data-f="lats"></div>' +
+    '<div class="off-note"><b>離線</b><span data-f="ago"></span></div></div>';
+  var ROW_HTML = '<div class="c-host"><img class="flag" data-f="flag" alt="" hidden>' +
+    '<div class="hn"><div class="nm" data-f="name"></div><div class="sub" data-f="sub"></div></div></div>' +
+    cell('cpu') + cell('ram') + cell('disk') +
+    '<div class="c-net"><span><i>↑</i><b data-f="up"></b></span><span><i>↓</i><b data-f="down"></b></span></div>' +
+    '<div class="c-tf" data-f="tf"></div>';
+
+  function setIdentity(r, s) {
     var flag = GT.flagUrl(s.region);
     if (flag && r.flag.getAttribute('src') !== flag) r.flag.setAttribute('src', flag);
     r.flag.hidden = !flag;
     GT.setText(r.name, s.name || '-');
-    GT.setText(r.sub, online ? sub : '離線 · 最後回報 ' + GT.fmtAgo(s.last_updated, now));
-    setClass(r.sub, online ? 'sub' : 'sub bad');
-    row.classList.toggle('off', !online);
   }
 
-  function updateRes(row, s, now) {
-    var r = row._r;
+  function setUsage(r, s) {
     var u = GT.usage(s);
-    var cores = GT.num(s.cpu_cores);
-    setHost(r, row, s, now, GT.tagsOf(s).join(' · ') || s.os || '');
     GT.setMeter(r.cpuV, r.cpuB, u.cpu);
-    GT.setText(r.cpuD, cores ? cores + ' 核' : '');
     GT.setMeter(r.ramV, r.ramB, u.ram);
     GT.setText(r.ramD, GT.num(s.ram_total) > 0 ? GT.fmtPair(s.ram_used, s.ram_total) : '');
     GT.setMeter(r.diskV, r.diskB, u.disk);
     GT.setText(r.diskD, GT.num(s.disk_total) > 0 ? GT.fmtPair(s.disk_used, s.disk_total) : '');
-    GT.setText(r.up, GT.fmtSpeed(s.net_out_speed));
-    GT.setText(r.down, GT.fmtSpeed(s.net_in_speed));
   }
 
-  function buildRes(s) {
-    var a = el('a', { class: 'tr', href: '#/server/' + encodeURIComponent(s.id) });
-    a.innerHTML = RES_HTML; // static markup only; every dynamic value goes through textContent
+  // This month's traffic as a share of the plan's quota, or null when the host has none or the site hides it.
+  function quotaOf(s) {
+    var limit = GT.num(s.traffic_limit) * 1073741824;
+    if (!(limit > 0) || (GT.state.sysConfig || {}).show_tf === false) return null;
+    return { limit: limit, pct: GT.clampPct(GT.trafficUsage(s) / limit * 100) };
+  }
+
+  // With a quota the fourth meter is a real gauge; without one it only states the month's volume.
+  function setTraffic(r, s) {
+    var used = GT.trafficUsage(s);
+    var quota = quotaOf(s);
+    setClass(r.tfT, quota ? 'bar' : 'bar none');
+    if (quota) {
+      GT.setMeter(r.tfV, r.tfB, quota.pct);
+      GT.setText(r.tfD, GT.fmtBytes(used) + ' / ' + GT.fmtBytes(quota.limit));
+    } else {
+      GT.setText(r.tfV, GT.fmtBytes(used));
+      setClass(r.tfV, '');
+      GT.setText(r.tfD, '↑ ' + GT.fmtBytes(s.net_tx_monthly) + ' ↓ ' + GT.fmtBytes(s.net_rx_monthly));
+    }
+  }
+
+  function syncLats(box, s) {
+    var nodes = nodesOf([s]);
+    var sig = nodeKeys(nodes);
+    if (box._sig !== sig) {
+      box._sig = sig;
+      box.textContent = '';
+      box._rows = nodes.map(function (n) {
+        var r = { node: n, strip: GT.strip(STRIP_CELLS), loss: el('span', { class: 'll' }), val: el('b') };
+        box.appendChild(el('div', { class: 'lat' }, [el('span', { class: 'k', text: GT.nodeLabel(n) }), r.strip.el, r.loss, r.val]));
+        return r;
+      });
+    }
+    box.hidden = !nodes.length;
+    box._rows.forEach(function (r) {
+      var p = GT.probe(s['ping_' + r.node.key]);
+      var l = GT.probe(s['loss_' + r.node.key]);
+      var level = GT.lossLevel(l);
+      GT.setText(r.val, GT.probeText(p, ' ms'));
+      setClass(r.val, p.state === 'timeout' ? 'bad' : '');
+      // Loss is only spelled out when there is some; a clean route shows just its latency.
+      GT.setText(r.loss, level ? GT.lossText(p, l) : '');
+      setClass(r.loss, 'll ' + level);
+      r.strip.set(s.ping, s.loss, r.node.key);
+    });
+  }
+
+  function buildCard(s) {
+    var a = el('a', { class: 'panel card', href: '#/server/' + encodeURIComponent(s.id) });
+    a.innerHTML = CARD_HTML;
     a._r = refsOf(a);
     return a;
   }
 
-  function nodeHas(s, n) {
-    return GT.probe(s['ping_' + n.key]).state !== 'off' || GT.probe(s['loss_' + n.key]).state !== 'off';
+  function updateCard(card, s, now, sc) {
+    var r = card._r;
+    var cores = GT.num(s.cpu_cores);
+    var icon = GT.osIcon(s.os);
+    var price = sc.show_price === true ? GT.priceText(s) : '';
+    var exp = sc.show_expire === true ? GT.expiry(s) : null;
+    setIdentity(r, s);
+    if (icon && r.os.getAttribute('src') !== icon) r.os.setAttribute('src', icon);
+    r.os.hidden = !icon;
+    setUsage(r, s);
+    GT.setText(r.cpuD, [cores ? cores + ' 核' : '', s.load_avg ? '負載 ' + GT.parseLoad(s.load_avg)[0].toFixed(2) : ''].filter(Boolean).join(' · '));
+    setTraffic(r, s);
+    GT.syncRows(r.rows, [
+      ['速率', '↑ ' + GT.fmtSpeed(s.net_out_speed) + ' ↓ ' + GT.fmtSpeed(s.net_in_speed)],
+      ['運作', GT.bootMs(s.boot_time) ? GT.fmtUptime(s.boot_time, now) : ''],
+      [price ? '費用' : '到期', [price, exp ? exp.left : ''].filter(Boolean).join(' · '), exp ? exp.level : ''],
+      ['標籤', GT.tagsOf(s).join('、')]
+    ], 'row');
+    syncLats(r.lats, s);
+    GT.setText(r.ago, '最後回報 ' + GT.fmtAgo(s.last_updated, now));
+    card.classList.toggle('off', !GT.isOnline(s, now));
   }
 
-  function buildLat(s, nodes) {
+  function buildRow(s, nodes) {
     var a = el('a', { class: 'tr', href: '#/server/' + encodeURIComponent(s.id) });
-    a.innerHTML = HOST_HTML;
+    a.innerHTML = ROW_HTML;
     a._r = refsOf(a);
     a._cells = nodes.map(function (n) {
-      var spark = GT.spark(SPARK_W, SPARK_H);
-      var val = el('b');
-      var loss = el('span', { class: 'nl' });
-      var none = el('span', { class: 'none', text: '–' });
-      var body = el('div', { class: 'nb' }, [spark.el, el('div', { class: 'nv' }, [val, loss])]);
-      a.appendChild(el('div', { class: 'c-node' }, [el('span', { class: 'lbl', text: GT.nodeLabel(n) }), body, none]));
-      return { node: n, spark: spark, val: val, loss: loss, body: body, none: none };
+      var c = { node: n, val: el('b'), loss: el('span', { class: 'll' }) };
+      a.appendChild(el('div', { class: 'c-node' }, [c.val, c.loss]));
+      return c;
     });
     return a;
   }
 
-  function updateLat(row, s, now) {
-    setHost(row._r, row, s, now, s.server_group || '');
+  function updateRow(row, s, now) {
+    var r = row._r;
+    var cores = GT.num(s.cpu_cores);
+    var online = GT.isOnline(s, now);
+    var quota = quotaOf(s);
+    setIdentity(r, s);
+    GT.setText(r.sub, online ? [s.server_group].concat(GT.tagsOf(s)).filter(Boolean).join(' · ') : '離線 · 最後回報 ' + GT.fmtAgo(s.last_updated, now));
+    setClass(r.sub, online ? 'sub' : 'sub bad');
+    setUsage(r, s);
+    GT.setText(r.cpuD, cores ? cores + ' 核' : '');
+    GT.setText(r.up, GT.fmtSpeed(s.net_out_speed));
+    GT.setText(r.down, GT.fmtSpeed(s.net_in_speed));
+    GT.setText(r.tf, GT.fmtBytes(GT.trafficUsage(s)));
+    setClass(r.tf, 'c-tf ' + (quota ? GT.level(quota.pct) : ''));
     row._cells.forEach(function (c) {
-      var has = nodeHas(s, c.node);
-      c.body.hidden = !has;
-      c.none.hidden = has;
-      if (!has) return;
       var p = GT.probe(s['ping_' + c.node.key]);
       var l = GT.probe(s['loss_' + c.node.key]);
-      GT.setText(c.val, GT.probeText(p, ' ms'));
-      setClass(c.val, p.state === 'timeout' ? 'bad' : '');
-      GT.setText(c.loss, GT.lossText(p, l));
-      setClass(c.loss, 'nl ' + GT.lossLevel(l));
-      c.spark.set(s.ping, c.node.key);
+      var level = GT.lossLevel(l);
+      GT.setText(c.val, nodeHas(s, c.node) ? GT.probeText(p, ' ms') : '–');
+      setClass(c.val, p.state === 'timeout' ? 'bad' : p.state === 'off' ? 'none' : '');
+      GT.setText(c.loss, level ? GT.lossText(p, l) : '');
+      setClass(c.loss, 'll ' + level);
     });
+    row.classList.toggle('off', !online);
+  }
+
+  function tile(label) {
+    var t = { val: el('b'), unit: el('span', { class: 'u' }), sub: el('div', { class: 'tile-d' }) };
+    t.el = el('div', { class: 'panel tile' }, [el('div', { class: 'tile-l', text: label }), el('div', { class: 'tile-v' }, [t.val, t.unit]), t.sub]);
+    return t;
+  }
+  function setTile(t, text, sub, level) {
+    var parts = splitUnit(text);
+    GT.setText(t.val, parts[0]);
+    GT.setText(t.unit, parts[1]);
+    setClass(t.val, level || '');
+    if (sub !== undefined) GT.setText(t.sub, sub);
   }
 
   GT.views = GT.views || {};
   GT.views.overview = function (head, body) {
     var st = GT.state;
-    var resRows = {};
-    var latRows = {};
-    var sum = { main: el('span'), off: el('span', { class: 'bad' }), att: el('span', { class: 'warn' }), up: el('span'), down: el('span') };
-    var note = el('div', { class: 'note', hidden: true, text: '部分站台載入失敗，僅顯示可用的主機。' });
-    var resBox = el('div', { class: 'panel res' });
-    var latBox = el('div', { class: 'panel lat' });
-    var latSec = el('section', { class: 'sec' }, [
-      el('div', { class: 'sec-h' }, [el('h2', { class: 'sec-t', text: '延遲' }), el('span', { class: 'sec-n', text: windowNote() })]),
-      latBox
+    var items = {};
+    var shown = [];
+    var tableNodes = [];
+    var t = { hosts: tile('主機'), up: tile('即時上傳'), down: tile('即時下載'), cpu: tile('CPU'), ram: tile('記憶體'), disk: tile('磁碟') };
+    var hostSub = { ok: el('span'), off: el('span', { class: 'bad' }), att: el('span', { class: 'warn' }) };
+    var map = GT.worldMap();
+    var hero = el('div', { class: 'hero' }, [
+      el('div', { class: 'tiles' }, [t.hosts.el, t.up.el, t.down.el, t.cpu.el, t.ram.el, t.disk.el]), map.el
     ]);
+    var note = el('div', { class: 'note', hidden: true, text: '部分站台載入失敗，僅顯示可用的主機。' });
+    var tabs = el('div', { class: 'seg scroll', role: 'group', 'aria-label': '群組' });
+    var viewSeg = el('div', { class: 'seg view', role: 'group', 'aria-label': '檢視方式' });
+    var tools = el('div', { class: 'tools' }, [tabs, viewSeg]);
+    var listBox = el('div');
 
-    head.appendChild(el('h1', { class: 'ph-title', text: '總覽' }));
-    head.appendChild(el('p', { class: 'ph-sub' }, [sum.main, sum.off, sum.att, sum.up, sum.down]));
+    t.hosts.sub.className = 'tile-d sep';
+    [hostSub.ok, hostSub.off, hostSub.att].forEach(function (n) { t.hosts.sub.appendChild(n); });
+    [['cards', '卡片'], ['table', '表格']].forEach(function (m) {
+      var b = el('button', { type: 'button', 'data-m': m[0], text: m[1] });
+      b.addEventListener('click', function () { GT.ls.set(GT.STORE.view, m[0]); buildList(); });
+      viewSeg.appendChild(b);
+    });
+    body.appendChild(hero);
     body.appendChild(note);
-    body.appendChild(el('section', { class: 'sec' }, [el('div', { class: 'sec-h' }, [el('h2', { class: 'sec-t', text: '資源' })]), resBox]));
-    body.appendChild(latSec);
+    body.appendChild(tools);
+    body.appendChild(listBox);
 
-    function windowNote() {
-      var h = st.config.latency_window && GT.num(st.config.latency_window.hours);
-      return h ? '走勢為最近 ' + h + ' 小時' : '';
+    // The table needs room for its columns, so small screens always get cards.
+    function viewMode() {
+      return GT.ls.get(GT.STORE.view) === 'table' && !(NARROW && NARROW.matches) ? 'table' : 'cards';
     }
 
-    function renderSum(now) {
-      var t = GT.store.totals(now);
-      var att = st.servers.filter(function (s) { var a = GT.attention(s, now); return a && GT.isOnline(s, now); }).length;
-      GT.setText(sum.main, t.total + ' 台主機' + (t.offline || !t.total ? '' : '全部線上'));
-      GT.setText(sum.off, t.offline ? t.offline + ' 台離線' : '');
-      GT.setText(sum.att, att ? att + ' 台需要留意' : '');
-      GT.setText(sum.up, '上傳 ' + GT.fmtSpeed(t.speedOut));
-      GT.setText(sum.down, '下載 ' + GT.fmtSpeed(t.speedIn));
+    function groupsOf() {
+      var seen = [];
+      st.servers.forEach(function (s) {
+        var g = String(s.server_group || '').trim();
+        if (seen.indexOf(g) === -1) seen.push(g);
+      });
+      // Ungrouped hosts go last.
+      return seen.sort(function (a, b) { return (a === '') - (b === ''); });
     }
 
-    function latNodes() {
-      if (!st.sysConfig || st.sysConfig.show_three_net_details !== true) return [];
-      return GT.NODES.filter(function (n) { return st.servers.some(function (s) { return nodeHas(s, n); }); });
+    function buildTabs() {
+      var groups = groupsOf();
+      if (group !== null && groups.indexOf(group) === -1) group = null;
+      tabs.textContent = '';
+      tabs.hidden = groups.length < 2;
+      [null].concat(groups).forEach(function (g) {
+        var b = el('button', { type: 'button', text: g === null ? '全部' : g || '未分組', 'aria-pressed': g === group ? 'true' : 'false' });
+        b.addEventListener('click', function () { group = g; buildTabs(); buildList(); });
+        tabs.appendChild(b);
+      });
+    }
+
+    function renderTiles(now) {
+      var tot = GT.store.totals(now);
+      var att = 0, cores = 0, cpu = 0, ramU = 0, ramT = 0, diskU = 0, diskT = 0, monthUp = 0, monthDown = 0;
+      st.servers.forEach(function (s) {
+        monthUp += GT.num(s.net_tx_monthly);
+        monthDown += GT.num(s.net_rx_monthly);
+        if (!GT.isOnline(s, now)) return;
+        if (GT.attention(s, now)) att++;
+        var c = GT.num(s.cpu_cores) || 1;
+        cores += c;
+        cpu += GT.clampPct(s.cpu) * c;
+        ramU += GT.num(s.ram_used); ramT += GT.num(s.ram_total);
+        diskU += GT.num(s.disk_used); diskT += GT.num(s.disk_total);
+      });
+      var cpuPct = cores ? cpu / cores : 0;
+      var ramPct = ramT ? ramU / ramT * 100 : 0;
+      var diskPct = diskT ? diskU / diskT * 100 : 0;
+      setTile(t.hosts, tot.total + ' 台');
+      GT.setText(hostSub.ok, tot.total && !tot.offline && !att ? '全部線上' : '');
+      GT.setText(hostSub.off, tot.offline ? tot.offline + ' 台離線' : '');
+      GT.setText(hostSub.att, att ? att + ' 台需要留意' : '');
+      setTile(t.up, GT.fmtSpeed(tot.speedOut), '本月 ' + GT.fmtBytes(monthUp));
+      setTile(t.down, GT.fmtSpeed(tot.speedIn), '本月 ' + GT.fmtBytes(monthDown));
+      setTile(t.cpu, GT.fmtPct(cpuPct, 1), cores ? '共 ' + cores + ' 核' : '', GT.level(cpuPct));
+      setTile(t.ram, GT.fmtPair(ramU, ramT), ramT ? '使用 ' + GT.fmtPct(ramPct, 1) : '', GT.level(ramPct));
+      setTile(t.disk, GT.fmtPair(diskU, diskT), diskT ? '使用 ' + GT.fmtPct(diskPct, 1) : '', GT.level(diskPct));
+    }
+
+    function buildList() {
+      var now = Date.now();
+      var sc = st.sysConfig || {};
+      var mode = viewMode();
+      Array.prototype.forEach.call(viewSeg.children, function (b) {
+        b.setAttribute('aria-pressed', b.getAttribute('data-m') === mode ? 'true' : 'false');
+      });
+      items = {};
+      shown = st.servers.filter(function (s) { return group === null || String(s.server_group || '').trim() === group; });
+      listBox.textContent = '';
+      listBox._mode = mode;
+      if (!st.servers.length) {
+        listBox.className = 'panel empty';
+        [el('span', { text: '尚無主機，請至' }), el('a', { href: GT.ADMIN_URL, text: '管理後台' }), el('span', { text: '新增。' })]
+          .forEach(function (n) { listBox.appendChild(n); });
+        return;
+      }
+      if (mode === 'cards') {
+        listBox.className = 'grid';
+        shown.forEach(function (s) {
+          listBox.appendChild(items[s.id] = buildCard(s));
+          updateCard(items[s.id], s, now, sc);
+        });
+        return;
+      }
+      tableNodes = nodesOf(shown);
+      var inner = el('div', { class: 'tbl-in' + (tableNodes.length ? ' nodes' : '') });
+      inner.style.setProperty('--n', String(tableNodes.length));
+      inner.appendChild(el('div', { class: 'tr th' }, ['主機', 'CPU', '記憶體', '磁碟', '速率', '本月流量']
+        .concat(tableNodes.map(GT.nodeLabel)).map(function (text) { return el('span', { text: text }); })));
+      shown.forEach(function (s) {
+        inner.appendChild(items[s.id] = buildRow(s, tableNodes));
+        updateRow(items[s.id], s, now);
+      });
+      listBox.className = 'panel tbl';
+      listBox.appendChild(inner);
     }
 
     function build() {
-      var now = Date.now();
-      resBox.textContent = '';
-      latBox.textContent = '';
-      resRows = {};
-      latRows = {};
       note.hidden = !st.partial;
-      if (!st.servers.length) {
-        resBox.appendChild(el('div', { class: 'empty' }, [
-          el('span', { text: '尚無主機，請至' }), el('a', { href: GT.ADMIN_URL, text: '管理後台' }), el('span', { text: '新增。' })
-        ]));
-        latSec.hidden = true;
-        renderSum(now);
-        return;
-      }
-      resBox.appendChild(el('div', { class: 'tr th' }, ['主機', 'CPU', '記憶體', '磁碟', '網路'].map(function (t) { return el('span', { text: t }); })));
-      var nodes = latNodes();
-      latSec.hidden = !nodes.length;
-      latBox._sig = nodes.map(function (n) { return n.key; }).join(',');
-      latBox.style.setProperty('--n', String(nodes.length || 1));
-      latBox.classList.toggle('many', nodes.length > 4);
-      latBox.appendChild(el('div', { class: 'tr th' }, [el('span', { text: '主機' })].concat(nodes.map(function (n) { return el('span', { text: GT.nodeLabel(n) }); }))));
-      st.servers.forEach(function (s) {
-        resBox.appendChild(resRows[s.id] = buildRes(s));
-        updateRes(resRows[s.id], s, now);
-        if (!nodes.length) return;
-        latBox.appendChild(latRows[s.id] = buildLat(s, nodes));
-        updateLat(latRows[s.id], s, now);
-      });
-      renderSum(now);
+      hero.hidden = tools.hidden = !st.servers.length;
+      hero.classList.toggle('nomap', !map.build(st.servers));
+      map.el.hidden = hero.classList.contains('nomap');
+      buildTabs();
+      buildList();
+      renderTiles(Date.now());
+      map.update(Date.now());
     }
 
     function update(changed, now) {
-      // A node reporting for the first time adds a column; that is rare enough to simply rebuild.
-      if (latNodes().map(function (n) { return n.key; }).join(',') !== (latBox._sig || '')) { build(); return; }
-      st.servers.forEach(function (s) {
-        if (changed && !changed[s.id]) return;
-        if (resRows[s.id]) updateRes(resRows[s.id], s, now);
-        if (latRows[s.id]) updateLat(latRows[s.id], s, now);
+      var sc = st.sysConfig || {};
+      // A node reporting for the first time adds a table column; that is rare enough to simply rebuild.
+      if (listBox._mode === 'table' && nodeKeys(nodesOf(shown)) !== nodeKeys(tableNodes)) buildList();
+      shown.forEach(function (s) {
+        if ((changed && !changed[s.id]) || !items[s.id]) return;
+        if (listBox._mode === 'table') updateRow(items[s.id], s, now); else updateCard(items[s.id], s, now, sc);
       });
-      renderSum(now);
+      renderTiles(now);
+      map.update(now);
     }
 
+    function onResize() { if (viewMode() !== listBox._mode) buildList(); }
+    if (NARROW && NARROW.addEventListener) NARROW.addEventListener('change', onResize);
+
     build();
-    return { update: update, reload: build, destroy: function () { head.textContent = ''; body.textContent = ''; } };
+    return {
+      update: update,
+      reload: build,
+      destroy: function () {
+        map.destroy();
+        if (NARROW && NARROW.removeEventListener) NARROW.removeEventListener('change', onResize);
+        head.textContent = '';
+        body.textContent = '';
+      }
+    };
   };
 })(window);

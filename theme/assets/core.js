@@ -4,7 +4,7 @@
 
   var GT = (w.GT = w.GT || {});
   var ADMIN_URL = '/admin#/admin';
-  var STORE = { jwt: 'jwt_token', tsToken: 'turnstile_token', tsVerified: 'turnstile_verified', theme: 'theme_preference', siteTheme: 'theme_site_default' };
+  var STORE = { jwt: 'jwt_token', tsToken: 'turnstile_token', tsVerified: 'turnstile_verified', theme: 'theme_preference', siteTheme: 'theme_site_default', view: 'theme_view_mode' };
   var ONLINE_MS = 300000;
   var RECONNECT_FIRST_MS = 1000;
   var RECONNECT_MAX_MS = 30000;
@@ -47,6 +47,26 @@
   // Set textContent only when it changed, to avoid needless layout work on frequent updates.
   GT.setText = function (node, text) {
     if (node && node.textContent !== text) node.textContent = text;
+  };
+
+  // Keyed label/value rows from [label, value, level?, rowClass?]. Values are patched in place; the list is rebuilt
+  // only when its set of labels changes. Rows with an empty value are left out.
+  GT.syncRows = function (box, items, rowClass) {
+    items = items.filter(function (i) { return i && i[1] !== '' && i[1] !== null && i[1] !== undefined; });
+    var sig = items.map(function (i) { return i[0]; }).join('|');
+    if (box._sig !== sig) {
+      box._sig = sig;
+      box.textContent = '';
+      items.forEach(function (i) {
+        box.appendChild(GT.el('div', { class: rowClass + (i[3] ? ' ' + i[3] : '') }, [GT.el('span', { class: 'k', text: i[0] }), GT.el('span', { class: 'v' })]));
+      });
+    }
+    items.forEach(function (i, n) {
+      var v = box.children[n].lastChild;
+      GT.setText(v, String(i[1]));
+      var cls = 'v' + (i[2] ? ' ' + i[2] : '');
+      if (v.className !== cls) v.className = cls;
+    });
   };
 
   GT.throttle = function (fn, ms) {
@@ -268,13 +288,13 @@
     var cycle = CYCLES[s.billing_cycle] || '';
     return (s.currency || '') + p + (cycle ? ' / ' + cycle : '');
   };
-  GT.expireText = function (s) {
+  // Time left on the plan. Worth flagging from a week out, and more strongly once the date has passed.
+  GT.expiry = function (s) {
     var d = String(s.expire_date || '').trim();
-    if (!d) return '';
     var t = new Date(d).getTime();
-    if (!isFinite(t)) return d;
+    if (!d || !isFinite(t)) return null;
     var left = Math.ceil((t - Date.now()) / 86400000);
-    return d.slice(0, 10) + (left >= 0 ? '（剩 ' + left + ' 天）' : '（已過期）');
+    return { date: d.slice(0, 10), left: left >= 0 ? '剩 ' + left + ' 天' : '已過期', level: left < 0 ? 'bad' : left <= 7 ? 'warn' : '' };
   };
 
   GT.trafficUsage = function (s) {

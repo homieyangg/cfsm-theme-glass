@@ -1,9 +1,9 @@
-/* SVG line chart (multi-series, gaps on null, hover tooltip, legend with latest value) and the latency sparkline. */
+/* SVG line chart (multi-series, gaps on null, hover tooltip, legend with latest value) and the latency quality strip. */
 (function (w) {
   'use strict';
 
   var GT = w.GT;
-  var H = 176;
+  var HEIGHT = 176;
   var M = { l: 46, r: 10, t: 8, b: 20 };
   var CHAR_W = 6.2; // approximate glyph width of the 11px axis font
 
@@ -39,9 +39,10 @@
     return GT.pad(d.getHours()) + ':' + GT.pad(d.getMinutes());
   }
 
-  // opts: {title, series:[{name, points:[[ts, v|null]], timeoutLabel?}], fmt(v), fmtAxis?(v), yMax?, yFloor?, bytes?, integer?, area?, hours}
+  // opts: {title, series:[{name, points:[[ts, v|null]], timeoutLabel?}], fmt(v), fmtAxis?(v), yMax?, yFloor?, bytes?, integer?, area?, hours, height?}
   GT.Chart = function (host, opts) {
     var self = this;
+    var H = opts.height || HEIGHT;
     var box = GT.el('div', { class: 'chart' });
     var head = GT.el('div', { class: 'chart-head' });
     var title = GT.el('div', { class: 'chart-title', text: opts.title });
@@ -234,57 +235,41 @@
     draw();
   };
 
-  // Latency sparkline over a window of {ts, <key>} points. null (timeout) breaks the line and leaves a tick;
-  // false/undefined (not sampled) is skipped. The y-range never zooms in further than 40% of the mean,
-  // so ordinary jitter stays a gentle wiggle instead of looking like spikes.
-  GT.spark = function (width, height) {
-    var PAD = 3;
-    var svg = GT.svgEl('svg', { class: 'spark', width: width, height: height, viewBox: '0 0 ' + width + ' ' + height, 'aria-hidden': 'true' });
-    var line = GT.svgEl('path', { class: 'sp-l' });
-    var miss = GT.svgEl('path', { class: 'sp-x' });
-    var dot = GT.svgEl('circle', { class: 'sp-d', r: 2 });
-    svg.appendChild(line);
-    svg.appendChild(miss);
-    svg.appendChild(dot);
+  // Quality strip over the latency window: one cell per sample, newest on the right. A cell only changes colour
+  // for trouble: a probe that timed out, or a sample taken while the route was dropping packets.
+  GT.strip = function (cells) {
+    var box = GT.el('div', { class: 'strip' });
+    var list = [];
+    for (var i = 0; i < cells; i++) { list.push(GT.el('i')); box.appendChild(list[i]); }
     var sig = '';
 
-    function set(win, key) {
-      var pts = [];
-      (Array.isArray(win) ? win : []).forEach(function (p) {
-        var v = GT.probe(p[key]);
-        if (v.state !== 'off' && p.ts) pts.push([p.ts, v.state === 'ok' ? v.value : null]);
-      });
-      var vals = pts.filter(function (p) { return p[1] !== null; }).map(function (p) { return p[1]; });
-      var show = pts.length >= 2;
-      var d = '', dx = '', end = null;
-      if (show) {
-        var t0 = pts[0][0], t1 = pts[pts.length - 1][0];
-        var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
-        var mean = vals.reduce(function (a, b) { return a + b; }, 0) / (vals.length || 1);
-        var span = Math.max(hi - lo, mean * 0.4, 10);
-        var mid = vals.length ? (hi + lo) / 2 : 0;
-        var X = function (t) { return PAD + (t1 > t0 ? (t - t0) / (t1 - t0) : 0) * (width - PAD * 2); };
-        var Y = function (v) { return height / 2 - (v - mid) / span * (height - PAD * 2); };
-        var pen = false;
-        pts.forEach(function (p) {
-          var x = X(p[0]).toFixed(1);
-          if (p[1] === null) { dx += 'M' + x + ',' + (height - 1) + 'v-5'; pen = false; return; }
-          d += (pen ? 'L' : 'M') + x + ',' + Y(p[1]).toFixed(1);
-          pen = true;
-        });
-        var last = pts[pts.length - 1];
-        if (last[1] !== null) end = [X(last[0]), Y(last[1])];
+    function set(pingWin, lossWin, key) {
+      var pings = Array.isArray(pingWin) ? pingWin : [];
+      var losses = Array.isArray(lossWin) ? lossWin : [];
+      var next = [];
+      for (var c = 0; c < cells; c++) {
+        var p = pings[pings.length - cells + c];
+        var l = losses[losses.length - cells + c];
+        var pv = GT.probe(p ? p[key] : false);
+        var lv = GT.probe(l ? l[key] : false);
+        if (pv.state === 'off') { next.push(['', '']); continue; }
+        var d = new Date(GT.normTs(p.ts));
+        var loss = GT.lossText(pv, lv);
+        next.push([
+          pv.state === 'timeout' ? 'bad' : GT.lossLevel(lv) || 'ok',
+          GT.pad(d.getHours()) + ':' + GT.pad(d.getMinutes()) + ' · ' + GT.probeText(pv, ' ms') + (loss ? ' · ' + loss : '')
+        ]);
       }
-      var next = show + '|' + d + '|' + dx;
-      if (next === sig) return;
-      sig = next;
-      svg.style.visibility = show ? '' : 'hidden';
-      line.setAttribute('d', d);
-      miss.setAttribute('d', dx);
-      dot.style.display = end ? '' : 'none';
-      if (end) { dot.setAttribute('cx', end[0]); dot.setAttribute('cy', end[1]); }
+      var s = next.join(';');
+      if (s === sig) return;
+      sig = s;
+      box.hidden = !next.some(function (n) { return n[0]; });
+      next.forEach(function (n, idx) {
+        if (list[idx].className !== n[0]) list[idx].className = n[0];
+        if (n[1]) list[idx].setAttribute('title', n[1]); else list[idx].removeAttribute('title');
+      });
     }
 
-    return { el: svg, set: set };
+    return { el: box, set: set };
   };
 })(window);

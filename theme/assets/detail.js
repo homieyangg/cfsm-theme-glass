@@ -1,4 +1,4 @@
-/* Host view: current state, latency, host facts, history charts. Reads the shared fleet state; only history is fetched here. */
+/* Host page: current state tiles, host facts, latency per node, history charts. Reads the shared fleet state; only history is fetched here. */
 (function (w) {
   'use strict';
 
@@ -6,8 +6,9 @@
   var el = GT.el;
   var HISTORY_TTL_MS = 300000;
   var DEFAULT_HOURS = 0.167;
-  var SPARK_W = 168;
-  var SPARK_H = 26;
+  var STRIP_MAX_CELLS = 40;
+  var LATENCY_CHART_H = 220;
+  var LOSS_CHART_H = 132;
   var RANGES = [
     [0.167, '10 分鐘'], [0.5, '30 分鐘'], [1, '1 小時'], [6, '6 小時'], [12, '12 小時'],
     [24, '24 小時'], [48, '2 天'], [96, '4 天'], [168, '7 天']
@@ -80,25 +81,30 @@
       if (has(ls)) loss.push({ name: GT.nodeLabel(n), color: i, get: ls, timeoutLabel: '逾時' });
     });
     var io = has(diskIo('read_bps'));
-    var defs = [
-      { title: 'CPU 使用率', fmt: pctFmt, yMax: 100, area: true, series: [{ name: 'CPU', get: field('cpu') }] },
-      { title: '記憶體使用率', fmt: pctFmt, yMax: 100, series: [
-        { name: '記憶體', get: function (r) { var t = ramTotal(r); return r.ram_used === undefined || !t ? undefined : GT.num(r.ram_used) / t * 100; } },
-        { name: 'Swap', get: function (r) { var t = swapTotal(r); return r.swap_used === undefined || !t ? undefined : GT.num(r.swap_used) / t * 100; } }
-      ] },
-      { title: '網路速度', fmt: GT.fmtSpeed, fmtAxis: speedAxis, bytes: true, yFloor: 4096,
-        series: [{ name: '下載', get: field('net_in_speed') }, { name: '上傳', get: field('net_out_speed') }] },
-      { title: '平均負載', fmt: numFmt, series: [{ name: '1 分', get: loadAt(0) }, { name: '5 分', get: loadAt(1) }, { name: '15 分', get: loadAt(2) }] },
-      lat.length ? { title: '延遲', fmt: msFmt, integer: true, series: lat } : null,
-      loss.length ? { title: '封包遺失率', fmt: pctFmt, yFloor: 4, series: loss } : null,
-      io ? { title: '磁碟 IO', fmt: GT.fmtSpeed, fmtAxis: speedAxis, bytes: true, yFloor: 4096,
-        series: [{ name: '讀取', get: diskIo('read_bps') }, { name: '寫入', get: diskIo('write_bps') }] } : null,
-      { title: '連線數', fmt: intFmt, integer: true, yFloor: 4, series: [{ name: 'TCP', get: field('tcp_conn') }, { name: 'UDP', get: field('udp_conn') }] },
-      { title: '處理程序', fmt: intFmt, integer: true, yFloor: 4, series: [{ name: '處理程序', get: field('processes') }] }
-    ].filter(Boolean);
     var gpus = gpuSeries(srv, rows);
-    if (gpus.length) defs.push({ title: 'GPU 使用率', fmt: pctFmt, yMax: 100, series: gpus });
-    return defs;
+    // Latency and loss are per node, so their legends need the full width; they share one card above the grid.
+    // Network speed closes the grid: when the last row is short it is the chart that gains most from stretching.
+    return {
+      wide: [
+        lat.length ? { title: '延遲', fmt: msFmt, integer: true, height: LATENCY_CHART_H, series: lat } : null,
+        loss.length ? { title: '封包遺失率', fmt: pctFmt, yFloor: 4, height: LOSS_CHART_H, series: loss } : null
+      ].filter(Boolean),
+      grid: [
+        { title: 'CPU 使用率', fmt: pctFmt, yMax: 100, area: true, series: [{ name: 'CPU', get: field('cpu') }] },
+        { title: '記憶體使用率', fmt: pctFmt, yMax: 100, series: [
+          { name: '記憶體', get: function (r) { var t = ramTotal(r); return r.ram_used === undefined || !t ? undefined : GT.num(r.ram_used) / t * 100; } },
+          { name: 'Swap', get: function (r) { var t = swapTotal(r); return r.swap_used === undefined || !t ? undefined : GT.num(r.swap_used) / t * 100; } }
+        ] },
+        { title: '平均負載', fmt: numFmt, series: [{ name: '1 分', get: loadAt(0) }, { name: '5 分', get: loadAt(1) }, { name: '15 分', get: loadAt(2) }] },
+        gpus.length ? { title: 'GPU 使用率', fmt: pctFmt, yMax: 100, series: gpus } : null,
+        io ? { title: '磁碟 IO', fmt: GT.fmtSpeed, fmtAxis: speedAxis, bytes: true, yFloor: 4096,
+          series: [{ name: '讀取', get: diskIo('read_bps') }, { name: '寫入', get: diskIo('write_bps') }] } : null,
+        { title: '連線數', fmt: intFmt, integer: true, yFloor: 4, series: [{ name: 'TCP', get: field('tcp_conn') }, { name: 'UDP', get: field('udp_conn') }] },
+        { title: '處理程序', fmt: intFmt, integer: true, yFloor: 4, series: [{ name: '處理程序', get: field('processes') }] },
+        { title: '網路速度', fmt: GT.fmtSpeed, fmtAxis: speedAxis, bytes: true, yFloor: 4096,
+          series: [{ name: '下載', get: field('net_in_speed') }, { name: '上傳', get: field('net_out_speed') }] }
+      ].filter(Boolean)
+    };
   }
 
   function seriesFor(def, rows) {
@@ -114,29 +120,9 @@
     return out;
   }
 
-  // Keyed label/value rows: values are patched in place, the list is rebuilt only when its set of labels changes.
-  function syncRows(box, items) {
-    items = items.filter(function (i) { return i && i[1] !== '' && i[1] !== null && i[1] !== undefined; });
-    var sig = items.map(function (i) { return i[0]; }).join('|');
-    if (box._sig !== sig) {
-      box._sig = sig;
-      box.textContent = '';
-      items.forEach(function (i) {
-        box.appendChild(el('div', { class: 'kv' }, [el('span', { class: 'k', text: i[0] }), el('span', { class: 'v' })]));
-      });
-    }
-    items.forEach(function (i, n) {
-      var v = box.children[n].lastChild;
-      GT.setText(v, String(i[1]));
-      var cls = 'v' + (i[2] ? ' ' + i[2] : '');
-      if (v.className !== cls) v.className = cls;
-    });
-    return items.length;
-  }
-
   function kpi(label) {
     var r = { val: el('b', { class: 'kpi-v' }), bar: el('i'), sub: el('div', { class: 'kpi-d' }) };
-    r.el = el('div', { class: 'kpi' }, [el('div', { class: 'kpi-l', text: label }), r.val, el('div', { class: 'bar' }, [r.bar]), r.sub]);
+    r.el = el('div', { class: 'panel kpi' }, [el('div', { class: 'kpi-l', text: label }), r.val, el('div', { class: 'bar' }, [r.bar]), r.sub]);
     return r;
   }
 
@@ -162,35 +148,34 @@
       return { update: function () {}, reload: function () {}, destroy: function () { head.textContent = ''; body.textContent = ''; } };
     }
 
-    var flag = el('img', { class: 'flag lg', alt: '', hidden: true });
+    var flag = el('img', { class: 'flag big', alt: '', hidden: true });
     var name = el('span', { class: 'ph-name' });
     var osIcon = el('img', { class: 'osi', alt: '', hidden: true });
     var sub = { st: el('span'), os: el('span', { class: 'os' }, [osIcon, el('span')]), up: el('span') };
     head.appendChild(el('h1', { class: 'ph-title' }, [flag, name]));
-    head.appendChild(el('p', { class: 'ph-sub' }, [sub.st, sub.os, sub.up]));
+    head.appendChild(el('p', { class: 'ph-sub sep' }, [sub.st, sub.os, sub.up]));
 
     var k = { cpu: kpi('CPU'), ram: kpi('記憶體'), disk: kpi('磁碟') };
     var net = { up: el('b'), down: el('b'), sub: el('div', { class: 'kpi-d' }) };
-    var netEl = el('div', { class: 'kpi' }, [
+    var netEl = el('div', { class: 'panel kpi' }, [
       el('div', { class: 'kpi-l', text: '網路' }),
       el('div', { class: 'kpi-n' }, [el('span', {}, [el('i', { text: '↑' }), net.up]), el('span', {}, [el('i', { text: '↓' }), net.down])]),
       net.sub
     ]);
-    var latBox = el('div', { class: 'panel' });
-    var sysBox = el('div', { class: 'panel' });
-    var trafBox = el('div', { class: 'panel' });
-    var infoBox = el('div', { class: 'panel' });
+    var sysBox = el('div', { class: 'panel facts' });
+    var infoBox = el('div', { class: 'panel facts' });
+    var latBox = el('div', { class: 'ltiles' });
     var latSec = section('延遲', latBox);
     var rangeBox = el('div', { class: 'seg scroll', role: 'group', 'aria-label': '時間範圍' });
     var noteBox = el('div', { class: 'note', hidden: true });
+    var wideBox = el('div', { class: 'panel chart-card wide', hidden: true });
     var chartBox = el('div', { class: 'charts' });
+    var histBox = el('div', { class: 'hist' }, [noteBox, wideBox, chartBox]);
 
-    body.appendChild(el('div', { class: 'panel kpis' }, [k.cpu.el, k.ram.el, k.disk.el, netEl]));
-    body.appendChild(el('div', { class: 'cols' }, [
-      el('div', {}, [latSec, section('系統', sysBox)]),
-      el('div', {}, [section('主機資訊', infoBox), section('流量', trafBox)])
-    ]));
-    body.appendChild(section('歷史', el('div', {}, [noteBox, chartBox]), rangeBox));
+    body.appendChild(el('div', { class: 'kpis' }, [k.cpu.el, k.ram.el, k.disk.el, netEl]));
+    body.appendChild(el('div', { class: 'cols' }, [section('系統', sysBox), section('網路與費用', infoBox)]));
+    body.appendChild(latSec);
+    body.appendChild(section('歷史', histBox, rangeBox));
 
     RANGES.forEach(function (r) {
       var b = el('button', { type: 'button', 'data-h': String(r[0]), text: r[1] });
@@ -235,10 +220,13 @@
     }
 
     function buildLatency(nodes) {
+      var cells = Math.min(STRIP_MAX_CELLS, GT.num(((st.config || {}).latency_window || {}).points) || 20);
       latBox.textContent = '';
       latBox._rows = nodes.map(function (n) {
-        var r = { node: n, spark: GT.spark(SPARK_W, SPARK_H), val: el('b', { class: 'lv' }), loss: el('span', { class: 'll' }) };
-        latBox.appendChild(el('div', { class: 'lrow' }, [el('span', { class: 'ln', text: GT.nodeLabel(n) }), r.spark.el, r.val, r.loss]));
+        var r = { node: n, strip: GT.strip(cells), val: el('b'), loss: el('span', { class: 'll' }) };
+        latBox.appendChild(el('div', { class: 'panel ltile' }, [
+          el('div', { class: 'k', text: GT.nodeLabel(n) }), el('div', { class: 'ltile-v' }, [r.val, r.loss]), r.strip.el
+        ]));
         return r;
       });
     }
@@ -250,77 +238,87 @@
       var sig = nodes.map(function (n) { return n.key; }).join(',');
       if (latBox._sig !== sig) { latBox._sig = sig; buildLatency(nodes); }
       latSec.hidden = !nodes.length;
-      var windowOn = st.sysConfig && st.sysConfig.show_three_net_details === true;
       latBox._rows.forEach(function (r) {
         var p = GT.probe(srv['ping_' + r.node.key]);
         var l = GT.probe(srv['loss_' + r.node.key]);
         GT.setText(r.val, GT.probeText(p, ' ms'));
-        r.val.className = 'lv' + (p.state === 'timeout' ? ' bad' : '');
+        r.val.className = p.state === 'timeout' ? 'bad' : '';
         GT.setText(r.loss, GT.lossText(p, l));
         r.loss.className = 'll ' + GT.lossLevel(l);
-        r.spark.set(windowOn ? srv.ping : [], r.node.key);
+        r.strip.set(srv.ping, srv.loss, r.node.key);
       });
     }
 
-    function renderLists(now) {
+    function renderFacts() {
       var sc = st.sysConfig || {};
       var sw = GT.num(srv.swap_total);
       var io = srv.disk && typeof srv.disk === 'object' ? srv.disk : null;
-      syncRows(sysBox, [
+      var boot = GT.bootMs(srv.boot_time);
+      GT.syncRows(sysBox, [
+        ['處理器', [srv.cpu_info, GT.num(srv.cpu_cores) ? GT.num(srv.cpu_cores) + ' 核' : ''].filter(Boolean).join(' · '), '', 'w2'],
+        ['核心版本', srv.kernel_version],
+        ['開機時間', boot ? GT.fmtDateTime(boot) : ''],
         ['平均負載', srv.load_avg || '--'],
         ['處理程序', String(GT.num(srv.processes))],
         ['連線數', 'TCP ' + GT.num(srv.tcp_conn) + ' · UDP ' + GT.num(srv.udp_conn)],
         sw ? ['Swap', GT.fmtPair(srv.swap_used, sw) + '（' + GT.fmtPct(GT.num(srv.swap_used) / sw * 100, 1) + '）'] : null,
-        io ? ['磁碟讀寫', '讀 ' + GT.fmtSpeed(io.read_bps) + ' · 寫 ' + GT.fmtSpeed(io.write_bps)] : null,
+        io ? ['磁碟讀寫', '讀 ' + GT.fmtSpeed(io.read_bps) + ' · 寫 ' + GT.fmtSpeed(io.write_bps), '', 'w2'] : null,
         io ? ['磁碟 IOPS', GT.num(io.read_iops) + ' / ' + GT.num(io.write_iops) + ' · 使用率 ' + GT.fmtPct(io.util, 1)] : null
       ].concat(GT.parseGpu(srv.gpu_info).map(function (g, i) {
         var v = parseFloat(g.info);
         return ['GPU ' + (i + 1), (g.name || g.id || 'GPU') + (isFinite(v) ? ' · ' + pctFmt(v) : '')];
-      })));
+      })), 'fact');
 
       var limit = GT.num(srv.traffic_limit) * 1073741824;
       var used = GT.trafficUsage(srv);
       var quota = limit > 0 && sc.show_tf !== false ? used / limit * 100 : -1;
-      syncRows(trafBox, [
-        ['本月', '↑ ' + GT.fmtBytes(srv.net_tx_monthly) + ' · ↓ ' + GT.fmtBytes(srv.net_rx_monthly)],
-        quota >= 0 ? ['額度', GT.fmtBytes(used) + ' / ' + GT.fmtBytes(limit) + '（' + GT.fmtPct(quota, 1) + '）', GT.level(quota)] : null,
-        ['累計', '↑ ' + GT.fmtBytes(srv.net_tx) + ' · ↓ ' + GT.fmtBytes(srv.net_rx)]
-      ]);
-
       var price = sc.show_price === true ? GT.priceText(srv) : '';
-      var boot = GT.bootMs(srv.boot_time);
-      syncRows(infoBox, [
-        ['核心版本', srv.kernel_version],
-        ['處理器', [srv.cpu_info, GT.num(srv.cpu_cores) ? GT.num(srv.cpu_cores) + ' 核' : ''].filter(Boolean).join(' · ')],
-        ['開機時間', boot ? GT.fmtDateTime(boot) : ''],
+      var exp = sc.show_expire === true ? GT.expiry(srv) : null;
+      GT.syncRows(infoBox, [
+        ['本月流量', '↑ ' + GT.fmtBytes(srv.net_tx_monthly) + ' · ↓ ' + GT.fmtBytes(srv.net_rx_monthly), '', 'w2'],
+        quota >= 0 ? ['流量額度', GT.fmtBytes(used) + ' / ' + GT.fmtBytes(limit) + '（' + GT.fmtPct(quota, 1) + '）', GT.level(quota), 'w2'] : null,
+        ['累計流量', '↑ ' + GT.fmtBytes(srv.net_tx) + ' · ↓ ' + GT.fmtBytes(srv.net_rx), '', 'w2'],
         ['地區', srv.region && String(srv.region).toLowerCase() !== 'xx' ? String(srv.region).toUpperCase() : ''],
         ['網路', [srv.ip_v4 === '1' ? 'IPv4' : '', srv.ip_v6 === '1' ? 'IPv6' : ''].filter(Boolean).join(' / ')],
-        ['群組', srv.server_group], ['標籤', GT.tagsOf(srv).join('、')],
-        ['費用', price ? price + (srv.auto_renewal === '1' && price !== '免費' ? '（自動續費）' : '') : ''],
-        ['到期日', sc.show_expire === true ? GT.expireText(srv) : '']
-      ]);
+        ['群組', srv.server_group],
+        ['標籤', GT.tagsOf(srv).join('、')],
+        ['費用', price ? price + (srv.auto_renewal === '1' && price !== '免費' ? '（自動續費）' : '') : '', '', 'w2'],
+        ['到期日', exp ? exp.date + '（' + exp.left + '）' : '', exp ? exp.level : '', 'w2']
+      ], 'fact');
     }
 
     function renderAll(now) {
       renderHead(now);
       renderKpis();
       renderLatency();
-      renderLists(now);
+      renderFacts();
+    }
+
+    function addChart(holder, d) {
+      charts.push({ def: d, chart: new GT.Chart(holder, {
+        title: d.title, series: seriesFor(d, rows), fmt: d.fmt, fmtAxis: d.fmtAxis, yMax: d.yMax, yFloor: d.yFloor,
+        bytes: d.bytes, integer: d.integer, area: d.area, height: d.height, hours: hours
+      }) });
     }
 
     function buildCharts() {
       charts.forEach(function (c) { c.chart.destroy(); });
       charts = [];
       chartBox.textContent = '';
-      chartDefs(srv, rows).forEach(function (d) {
-        var series = seriesFor(d, rows);
-        if (!series.length) return;
+      var defs = chartDefs(srv, rows);
+      var hasData = function (d) { return seriesFor(d, rows).length > 0; };
+      var wide = defs.wide.filter(hasData);
+      wideBox.textContent = '';
+      wideBox.hidden = !wide.length;
+      wide.forEach(function (d) {
+        var holder = el('div');
+        wideBox.appendChild(holder);
+        addChart(holder, d);
+      });
+      defs.grid.filter(hasData).forEach(function (d) {
         var holder = el('div', { class: 'panel chart-card' });
         chartBox.appendChild(holder);
-        charts.push({ def: d, chart: new GT.Chart(holder, {
-          title: d.title, series: series, fmt: d.fmt, fmtAxis: d.fmtAxis, yMax: d.yMax, yFloor: d.yFloor,
-          bytes: d.bytes, integer: d.integer, area: d.area, hours: hours
-        }) });
+        addChart(holder, d);
       });
       noteBox.hidden = charts.length > 0;
       if (!charts.length) noteBox.textContent = '此時間範圍尚無歷史資料。';
@@ -354,18 +352,18 @@
       if (h === hours && charts.length) return;
       var seq = ++reqSeq;
       noteBox.hidden = true;
-      chartBox.classList.add('busy');
+      histBox.classList.add('busy');
       fetchHistory(h).then(function (list) {
         if (destroyed || seq !== reqSeq) return;
         hours = h;
         rows = list;
         openKey = id + '|' + h;
         markRange();
-        chartBox.classList.remove('busy');
+        histBox.classList.remove('busy');
         buildCharts();
       }, function (err) {
         if (destroyed || seq !== reqSeq) return;
-        chartBox.classList.remove('busy');
+        histBox.classList.remove('busy');
         noteBox.hidden = false;
         noteBox.textContent = '';
         noteBox.appendChild(el('span', { text: err.message }));
