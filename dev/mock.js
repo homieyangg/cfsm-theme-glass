@@ -2,7 +2,7 @@
    Query: theme=dark|light (visitor's choice)  pref=dark|light|auto (site default; unset leaves the theme's own fallback)
           state=edge|many|empty  view=cards|table  bg=mock (worker-style wallpaper)  anon=1 (history over 24h answers 401)
           lat=0 (latency details off)  wsmin=<minutes> (socket lifetime)  fail=config|servers  debug=1 (list requests)
-          map=a|b|c (theme_options.map) */
+*/
 (function (w) {
   'use strict';
 

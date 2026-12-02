@@ -2,7 +2,7 @@
 
 CF-Server-Monitor 第三方主題。儀表板式版面：上方是整體數字與世界地圖，下方每台主機一張卡片，介面文字為 zh-TW。純 HTML / CSS / classic JS，無建置步驟、無 npm 依賴，無外部 CDN 與字型。
 
-版面參考 [Emerald 主題](https://github.com/Tokinx/cf-server-monitor-theme-emerald)（MIT）的結構與資訊密度，程式重寫，沒有沿用它的原始碼。地圖的國界與陸地點陣取自 Natural Earth 110m（公有領域），內嵌在 `assets/map-a.js`、`map-b.js`、`map-c.js`，執行時不下載任何地圖檔。
+版面參考 [Emerald 主題](https://github.com/Tokinx/cf-server-monitor-theme-emerald)（MIT）的結構與資訊密度，程式重寫，沒有沿用它的原始碼。地圖的國界與陸地點陣取自 Natural Earth 110m（公有領域），內嵌在 `assets/map-a.js`，執行時不下載任何地圖檔。
 
 ## 使用方式
 
@@ -30,15 +30,7 @@ CF-Server-Monitor 第三方主題。儀表板式版面：上方是整體數字�
 - 主機頁（`#/server/<id>`）：四格目前狀態、系統與網路費用兩塊資訊、各節點延遲、歷史圖表（10 分鐘到 7 天）。延遲與封包遺失率放同一張寬圖，其餘三欄排列，最後一列不滿時由最後一張圖補滿。
 - 寬度 880px 以下外觀切換移到頁尾。
 
-地圖有三種畫法，由 `theme_options.map` 選擇。三個檔案彼此獨立，不用的畫法可以連同 `index.html` 裡對應的 `<script>` 一起刪掉。
-
-| `map` | 畫法 | 顏色 |
-| --- | --- | --- |
-| `a`（預設） | 國界地圖，有主機的國家整塊上色 | 該國主機全部線上（綠）、部分離線（黃）、全部離線（紅） |
-| `b` | 點陣地圖，有主機的國家的點亮起，兩台以上時國旗旁標台數 | 同 `a` |
-| `c` | 點陣地圖，從台灣畫弧線到各國 | 該國線上主機到各延遲節點的目前平均延遲，分級與延遲色條相同；全部逾時是紅色虛線，離線或後台關閉三網詳情時是灰色虛線 |
-
-新加坡、香港這類小到沒有輪廓的地方，由定位點的顏色表示。`c` 的起點寫在 `assets/map-c.js` 的 `ORIGIN`，延遲節點不在台灣時要改這個值。
+地圖是國界地圖，有主機的國家整塊上色：該國主機全部線上綠、部分離線黃、全部離線紅。新加坡、香港這類小到沒有輪廓的地方，由定位點的顏色表示。地圖上不放文字，每國一面國旗，滑鼠移上去或鍵盤聚焦時浮出國名、台數與各主機的即時速率，點國旗篩選下方列表。
 
 狀態一律是純文字。用量條的正常色是 CSS 變數 `--fill`（綠）。
 
@@ -73,7 +65,6 @@ CF-Server-Monitor 第三方主題。儀表板式版面：上方是整體數字�
 | `state=many` | 十六台主機、十四個國家，含同國兩台與一台離線，用來看地圖與列表在主機多時的樣子 |
 | `state=empty` | 沒有任何主機 |
 | `view=cards\|table` | 預先選好卡片或表格檢視 |
-| `map=a\|b\|c` | 地圖畫法（`theme_options.map`） |
 | `bg=mock` | 模擬後台設定的背景圖（毛玻璃模式） |
 | `anon=1` | 匿名，超過 24 小時的歷史回 401 |
 | `lat=0` | 關閉三網詳情 |
@@ -97,7 +88,7 @@ CF-Server-Monitor 第三方主題。儀表板式版面：上方是整體數字�
 | ping / loss 三態 | `false` 不顯示（表格中以「–」佔位）、`null` 顯示「逾時」（色條為紅色空心格、歷史圖留紅色刻度、圖例保留）、`0` 正常顯示 |
 | 增量合併 | 只覆寫有值的欄位，缺少的欄位保留舊值 |
 | 管理入口 | 只連到 `/admin#/admin`，無登入頁；401 清 JWT 並導向後台，不 reload |
-| 產物 | `theme/` 只有 `index.html` 與 `assets/`；地圖資料內嵌在 `assets/map-a.js`、`map-b.js`、`map-c.js`，無額外資源檔 |
+| 產物 | `theme/` 只有 `index.html` 與 `assets/`；地圖資料內嵌在 `assets/map-a.js`，無額外資源檔 |
 | 標題 / 背景 / 外觀 | 標題、背景圖、`preferred_theme` 來自後台；介面語言固定 zh-TW，不跟 `default_language` |
 | Turnstile / 私有站 | 依 `turnstile_enabled`、`is_public`、`authorization` 驅動；私有站未授權時導向後台；驗證憑證存 localStorage 並以 `X-Turnstile-Verified` 重用；403 不自動重整，改顯示手動重新整理 |
 | 重連 / 逾時 | 指數退避（1s 起，上限 30s，最多 10 次）；`frontend_ws_timeout_minutes` 到時中斷並詢問，按「繼續」才建立新連線並重新計時 |
