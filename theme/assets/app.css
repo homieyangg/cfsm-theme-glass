@@ -516,7 +516,8 @@ html.open .backdrop { display: block; }
 html.art, html.art .backdrop { background-color: #07051a; }
 /* --art-x is the horizontal focal point, which fx.js reads to keep the dial on the painted circle. Left-aligned,
    with only 10px of parallax slack on that side, the small crystal stays clear of the first summary figure. */
-.bd-art { --art-x: 0; position: absolute; inset: -24px -24px -24px -10px; background: url("bg.webp") calc(var(--art-x) * 100%) 50% / cover no-repeat; opacity: 0; transition: opacity 0.9s ease; will-change: transform; }
+/* Files referenced from CSS are cached as immutable under fixed paths: give a changed image a new file name. */
+.bd-art { --art-x: 0; position: absolute; inset: -24px -24px -24px -10px; background: url("nebula.webp") calc(var(--art-x) * 100%) 50% / cover no-repeat; opacity: 0; transition: opacity 0.9s ease; will-change: transform; }
 .bd-art.in { opacity: 1; }
 .bd-art::after { content: ""; position: absolute; inset: 0; background: rgba(7, 5, 26, 0.18); }
 .bd-sky { position: absolute; left: -16px; top: -16px; width: calc(100% + 32px); height: calc(100% + 32px); will-change: transform; }
@@ -675,7 +676,7 @@ html.wall:not(.open) .tr > :first-child { position: static; background: none; }
   html.open .keys .org { display: none; }
   /* lvh keeps the picture from rescaling when a phone's address bar slides away. */
   .backdrop { bottom: auto; height: 100vh; height: 100lvh; }
-  .bd-art { --art-x: 0.18; inset: 0; background-image: url("bg-m.webp"); }
+  .bd-art { --art-x: 0.18; inset: 0; background-image: url("nebula-m.webp"); }
   .bd-sky { left: 0; top: 0; width: 100%; height: 100%; }
   .map-s svg.reticle { width: 22px; height: 22px; margin: -11px 0 0 -11px; }
 }

@@ -11,7 +11,7 @@ CF-Server-Monitor 第三方主題。儀表板式版面：整頁是一張用細�
 
    `https://github.com/<owner>/<repo>/tree/<commit-sha>/theme`
 
-3. 站台標題、背景圖、淺色 / 深色偏好都在後台外觀設定。深色外觀內建一張底圖（`assets/bg.webp`，760px 以下用較小的 `assets/bg-m.webp`）；後台另外設了背景圖時改用後台那張，內建底圖與圓環不載入，只留星點與航線。淺色外觀沒有底圖，後台設了背景圖時整張表單變成半透明，背景圖從頁面兩側與表單底下透出來。後台沒有指定偏好時用深色，訪客可在頁首切換系統 / 淺色 / 深色（窄螢幕在頁尾）。淺色是另外配的一組紙色與墨色，不是深色反相。
+3. 站台標題、背景圖、淺色 / 深色偏好都在後台外觀設定。深色外觀內建一張底圖（`assets/nebula.webp`，760px 以下用較小的 `assets/nebula-m.webp`）；後台另外設了背景圖時改用後台那張，內建底圖與圓環不載入，只留星點與航線。淺色外觀沒有底圖，後台設了背景圖時整張表單變成半透明，背景圖從頁面兩側與表單底下透出來。後台沒有指定偏好時用深色，訪客可在頁首切換系統 / 淺色 / 深色（窄螢幕在頁尾）。淺色是另外配的一組紙色與墨色，不是深色反相。
 4. 延遲節點名稱來自 `/api/config` 的 `custom_ct_name` / `custom_cu_name` / `custom_cm_name` / `custom_bd_name` 與 `node_1_name`~`node_4_name`。台灣節點在後台把四個名稱改為中華電信、台灣大哥大、遠傳、學術網路即可。
 5. 跨網域部署（`apiBase` meta）時，每個 Worker 需設定 `CORS_ALLOWED_ORIGINS`。
 
@@ -100,7 +100,7 @@ CF-Server-Monitor 第三方主題。儀表板式版面：整頁是一張用細�
 | ping / loss 三態 | `false` 不顯示（矩陣與表格中以「–」佔位）、`null` 顯示「逾時」（色格為紅色空心格、折線與歷史圖留紅色刻度、圖例保留）、`0` 正常顯示 |
 | 增量合併 | 只覆寫有值的欄位，缺少的欄位保留舊值 |
 | 管理入口 | 只連到 `/admin#/admin`，無登入頁；401 清 JWT 並導向後台，不 reload |
-| 產物 | `theme/` 只有 `index.html` 與 `assets/`；地圖資料內嵌在 `assets/map-a.js`，圖檔只有深色底圖 `bg.webp`、`bg-m.webp` 與台灣旗幟 |
+| 產物 | `theme/` 只有 `index.html` 與 `assets/`；地圖資料內嵌在 `assets/map-a.js`，圖檔只有深色底圖 `nebula.webp`、`nebula-m.webp` 與台灣旗幟。CSS 引用的圖檔在瀏覽器會被當成不變的檔案長期快取，換圖要換檔名 |
 | 標題 / 背景 / 外觀 | 標題、背景圖、`preferred_theme` 來自後台，後台背景圖優先於主題內建底圖；介面語言固定 zh-TW，不跟 `default_language` |
 | Turnstile / 私有站 | 依 `turnstile_enabled`、`is_public`、`authorization` 驅動；私有站未授權時導向後台；驗證憑證存 localStorage 並以 `X-Turnstile-Verified` 重用；403 不自動重整，改顯示手動重新整理 |
 | 重連 / 逾時 | 指數退避（1s 起，上限 30s，最多 10 次）；`frontend_ws_timeout_minutes` 到時中斷並詢問，按「繼續」才建立新連線並重新計時 |
