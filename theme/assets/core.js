@@ -4,7 +4,7 @@
 
   var GT = (w.GT = w.GT || {});
   var ADMIN_URL = '/admin#/admin';
-  var STORE = { jwt: 'jwt_token', tsToken: 'turnstile_token', tsVerified: 'turnstile_verified', theme: 'theme_preference' };
+  var STORE = { jwt: 'jwt_token', tsToken: 'turnstile_token', tsVerified: 'turnstile_verified', theme: 'theme_preference', siteTheme: 'theme_site_default' };
   var ONLINE_MS = 300000;
   var RECONNECT_FIRST_MS = 1000;
   var RECONNECT_MAX_MS = 30000;
@@ -14,14 +14,12 @@
   GT.ADMIN_URL = ADMIN_URL;
   GT.STORE = STORE;
 
-  /* ---------- storage ---------- */
   GT.ls = {
     get: function (k) { try { return w.localStorage.getItem(k) || ''; } catch (e) { return ''; } },
     set: function (k, v) { try { w.localStorage.setItem(k, v); } catch (e) { /* storage may be blocked */ } },
     del: function (k) { try { w.localStorage.removeItem(k); } catch (e) { /* ignore */ } }
   };
 
-  /* ---------- DOM ---------- */
   // Build an element; text always goes through textContent so API data is never parsed as HTML.
   GT.el = function (tag, attrs, children) {
     var n = document.createElement(tag);
@@ -59,7 +57,6 @@
     return t;
   };
 
-  /* ---------- formatting ---------- */
   GT.num = function (v) { var n = parseFloat(v); return isFinite(n) ? n : 0; };
   GT.clampPct = function (v) { var n = GT.num(v); return Math.max(0, Math.min(100, n)); };
 
@@ -71,26 +68,15 @@
     var v = b / Math.pow(1024, i);
     return (i === 0 ? v.toFixed(0) : v.toFixed(v >= 100 ? 0 : 1)) + ' ' + u[i];
   };
-  // Split a byte count into number + unit so the unit can be styled smaller.
-  GT.splitBytes = function (b) {
-    b = GT.num(b);
-    var u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-    var i = b > 0 ? Math.min(u.length - 1, Math.floor(Math.log(b) / Math.log(1024))) : 0;
-    var v = b / Math.pow(1024, i);
-    return { v: i === 0 ? v.toFixed(0) : v.toFixed(v >= 100 ? 0 : 1), u: u[i] };
-  };
-  GT.valEl = function (cls) {
-    var n = GT.el('span', { class: 'val ' + (cls || '') });
-    n.appendChild(GT.el('b'));
-    n.appendChild(GT.el('small'));
-    return n;
-  };
-  GT.setVal = function (n, v, u) {
-    GT.setText(n.firstChild, v);
-    GT.setText(n.lastChild, u ? ' ' + u : '');
+  // "1.5 / 23.4 GB": both sides in the unit of the total, so the pair reads as one quantity.
+  GT.fmtPair = function (usedMb, totalMb) {
+    var u = ['MB', 'GB', 'TB', 'PB'];
+    var t = GT.num(totalMb);
+    var i = t > 0 ? Math.min(u.length - 1, Math.floor(Math.log(t) / Math.log(1024))) : 0;
+    var f = function (mb) { var v = GT.num(mb) / Math.pow(1024, i); return v.toFixed(v >= 100 || i === 0 ? 0 : 1); };
+    return f(usedMb) + ' / ' + f(t) + ' ' + u[i];
   };
   GT.fmtSpeed = function (b) { return GT.fmtBytes(b) + '/s'; };
-  GT.fmtMb = function (mb) { return GT.fmtBytes(GT.num(mb) * 1048576); };
   GT.fmtPct = function (v, d) { return GT.num(v).toFixed(d === undefined ? 1 : d) + '%'; };
   GT.pad = function (n) { return n < 10 ? '0' + n : '' + n; };
 
@@ -101,10 +87,6 @@
     return isFinite(p) && p > 0 ? p : 0;
   };
 
-  GT.fmtTime = function (ts) {
-    var d = new Date(ts);
-    return GT.pad(d.getHours()) + ':' + GT.pad(d.getMinutes()) + ':' + GT.pad(d.getSeconds());
-  };
   GT.fmtDateTime = function (ts) {
     if (!ts) return '-';
     var d = new Date(ts);
@@ -136,6 +118,16 @@
     return m + ' 分';
   };
 
+  GT.fmtAgo = function (ts, now) {
+    var t = GT.normTs(ts);
+    if (!t) return '--';
+    var m = Math.max(0, Math.floor(((now || Date.now()) - t) / 60000));
+    if (m < 1) return '剛剛';
+    if (m < 60) return m + ' 分鐘前';
+    if (m < 1440) return Math.floor(m / 60) + ' 小時前';
+    return Math.floor(m / 1440) + ' 天前';
+  };
+
   GT.isOnline = function (s, now) {
     var t = GT.normTs(s.report_timestamp !== undefined ? s.report_timestamp : s.last_updated);
     return !!t && ((now || Date.now()) - t) < ONLINE_MS;
@@ -156,7 +148,6 @@
     return [];
   };
 
-  /* ---------- latency nodes ---------- */
   // Tri-state probe value: false/undefined = not configured, null = timeout, number = valid (0 included).
   GT.probe = function (v) {
     if (v === undefined || v === false || v === 'false') return { state: 'off' };
@@ -181,7 +172,64 @@
     return cfg[node.name] || node.fallback;
   };
 
-  /* ---------- OS icon / flag ---------- */
+  GT.probeText = function (p, unit) {
+    if (p.state === 'timeout') return '逾時';
+    if (p.state !== 'ok') return '--';
+    return (Number.isInteger(p.value) ? String(p.value) : p.value.toFixed(1)) + unit;
+  };
+  // Loss caption under a latency value. When the probe itself timed out, "逾時" is already shown once as the value.
+  GT.lossText = function (ping, loss) {
+    if (loss.state === 'off' || (loss.state === 'timeout' && ping.state === 'timeout')) return '';
+    return '遺失 ' + GT.probeText(loss, '%');
+  };
+  // Latency itself is never flagged: far regions are slow by nature. Only timeouts and packet loss are.
+  GT.lossLevel = function (p) {
+    if (p.state === 'timeout') return 'bad';
+    return p.state === 'ok' && p.value >= 5 ? 'bad' : p.state === 'ok' && p.value > 0 ? 'warn' : '';
+  };
+
+  GT.level = function (pct) { return pct >= 95 ? 'bad' : pct >= 80 ? 'warn' : ''; };
+  GT.usage = function (s) {
+    var rt = GT.num(s.ram_total), dt = GT.num(s.disk_total);
+    return {
+      cpu: GT.clampPct(s.cpu),
+      ram: rt > 0 ? GT.clampPct(GT.num(s.ram_used) / rt * 100) : 0,
+      disk: dt > 0 ? GT.clampPct(GT.num(s.disk_used) / dt * 100) : 0
+    };
+  };
+  // The single most severe thing worth flagging for a server, or null when it needs no attention.
+  GT.attention = function (s, now) {
+    if (!GT.isOnline(s, now)) return { level: 'bad', text: '離線' };
+    var u = GT.usage(s);
+    var found = [];
+    [['cpu', 'CPU'], ['ram', '記憶體'], ['disk', '磁碟']].forEach(function (m) {
+      var lv = GT.level(u[m[0]]);
+      if (lv) found.push({ level: lv, text: m[1] + ' ' + Math.round(u[m[0]]) + '%' });
+    });
+    GT.NODES.forEach(function (n) {
+      if (GT.probe(s['ping_' + n.key]).state === 'timeout') found.push({ level: 'warn', text: '延遲逾時' });
+      var l = GT.probe(s['loss_' + n.key]);
+      if (l.state === 'ok' && l.value >= 5) found.push({ level: 'warn', text: '遺失 ' + Math.round(l.value) + '%' });
+    });
+    for (var i = 0; i < found.length; i++) if (found[i].level === 'bad') return found[i];
+    return found[0] || null;
+  };
+
+  // Percentage text plus its bar; value and fill pick up the warn/bad level together.
+  GT.setMeter = function (valNode, barNode, pct) {
+    var lv = GT.level(pct);
+    GT.setText(valNode, GT.fmtPct(pct, 1));
+    valNode.classList.toggle('warn', lv === 'warn');
+    valNode.classList.toggle('bad', lv === 'bad');
+    var wv = pct.toFixed(1) + '%';
+    if (barNode.style.width !== wv) barNode.style.width = wv;
+    if (barNode.className !== lv) barNode.className = lv;
+  };
+
+  GT.tagsOf = function (s) {
+    return String(s.tags || '').split(',').map(function (t) { return t.trim(); }).filter(Boolean);
+  };
+
   var OS_MAP = [
     ['os-alma.svg', ['alma']], ['os-alpine.webp', ['alpine']], ['os-centos.svg', ['centos']],
     ['os-debian.svg', ['debian']], ['os-ubuntu.svg', ['ubuntu', 'elementary']],
@@ -212,7 +260,6 @@
     return /^[a-z]{2}$/.test(c) && c !== 'xx' ? '/flags/' + c + '.svg' : '';
   };
 
-  /* ---------- billing text ---------- */
   var CYCLES = { month: '月', quarter: '季', half_year: '半年', year: '年', two_years: '2 年', three_years: '3 年', four_years: '4 年', five_years: '5 年' };
   GT.priceText = function (s) {
     var p = String(s.price === undefined || s.price === null ? '' : s.price).trim();
@@ -240,7 +287,6 @@
     return rx + tx;
   };
 
-  /* ---------- API bases ---------- */
   var bases = null;
   GT.bases = function () {
     if (bases) return bases;
@@ -258,7 +304,6 @@
     }
   };
 
-  /* ---------- HTTP ---------- */
   function buildHeaders(o) {
     var h = {};
     var jwt = GT.ls.get(STORE.jwt);
@@ -314,7 +359,6 @@
     });
   };
 
-  /* ---------- config + Turnstile ---------- */
   GT.state = GT.state || { config: {}, servers: [], sysConfig: {}, stats: null, fetchedAt: 0 };
 
   // Fetch /api/config once. On timeout/403 drop cached Turnstile credentials and retry once without them.
@@ -370,7 +414,6 @@
     });
   };
 
-  /* ---------- live socket ---------- */
   // opts: base, scope ('all' | serverId), ids (for 'all'), timeoutMinutes, onBatch(updates), onStatus(text), onTimeout().
   GT.Live = function (opts) {
     var ws = null;

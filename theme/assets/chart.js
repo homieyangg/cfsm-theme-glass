@@ -1,18 +1,30 @@
-/* Minimal SVG line chart: multi-series, gaps on null values, hover tooltip, legend with latest value. */
+/* SVG line chart (multi-series, gaps on null, hover tooltip, legend with latest value) and the latency sparkline. */
 (function (w) {
   'use strict';
 
   var GT = w.GT;
-  var H = 168;
+  var H = 176;
   var M = { l: 46, r: 10, t: 8, b: 20 };
-  var CHAR_W = 5.8; // approximate glyph width of the 10px axis font
+  var CHAR_W = 6.2; // approximate glyph width of the 11px axis font
 
-  function niceMax(v) {
-    if (!(v > 0)) return 1;
-    var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10));
-    var f = v / p;
-    var n = f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10;
-    return n * p;
+  var STEPS = [1, 2, 2.5, 4, 5, 10];
+  var BIN_STEPS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024];
+
+  // Top of the y-axis as four equal round steps, so every gridline lands on a readable label.
+  // Byte scales step in powers of two within their unit (64 / 128 / 192 / 256 KB).
+  function axisTop(vMax, o) {
+    var q = vMax * 1.08 / 4;
+    var step = 1;
+    if (q > 0 && o.bytes) {
+      var unit = 1;
+      while (q / unit >= 1024) unit *= 1024;
+      step = BIN_STEPS.filter(function (x) { return x >= q / unit; })[0] * unit;
+    } else if (q > 0) {
+      var p = Math.pow(10, Math.floor(Math.log(q) / Math.LN10));
+      step = STEPS.filter(function (x) { return x >= q / p - 1e-9; })[0] * p;
+    }
+    if (o.integer) step = Math.max(1, Math.ceil(step));
+    return Math.max(step * 4, o.yFloor || 0);
   }
 
   function median(arr) {
@@ -27,7 +39,7 @@
     return GT.pad(d.getHours()) + ':' + GT.pad(d.getMinutes());
   }
 
-  // opts: {title, series:[{name, points:[[ts, v|null]], timeoutLabel?}], fmt(v), yMax?, area?, hours}
+  // opts: {title, series:[{name, points:[[ts, v|null]], timeoutLabel?}], fmt(v), fmtAxis?(v), yMax?, yFloor?, bytes?, integer?, area?, hours}
   GT.Chart = function (host, opts) {
     var self = this;
     var box = GT.el('div', { class: 'chart' });
@@ -56,13 +68,13 @@
     function buildLegend() {
       legend.textContent = '';
       opts.series.forEach(function (s, i) {
-        var last = null;
-        for (var k = s.points.length - 1; k >= 0; k--) { last = s.points[k]; break; }
+        var last = s.points.length ? s.points[s.points.length - 1] : null;
         var text;
         if (!last) text = '--';
         else if (last[1] === null) text = s.timeoutLabel || '--';
         else text = opts.fmt(last[1]);
-        legend.appendChild(GT.el('span', { class: 'lg' }, [
+        // A lone series is already named by the chart title, so only its latest value is shown.
+        legend.appendChild(GT.el('span', { class: 'lg' }, opts.series.length === 1 ? [GT.el('b', { text: text })] : [
           GT.el('i', { class: 's' + (s.color === undefined ? i : s.color) }),
           GT.el('span', { class: 'lg-name', text: s.name }),
           GT.el('b', { text: text })
@@ -90,7 +102,7 @@
         if (p[0] > tMax) tMax = p[0];
       });
       vals.forEach(function (p) { if (p[1] > vMax) vMax = p[1]; });
-      var yMax = opts.yMax || niceMax(vMax * 1.08);
+      var yMax = opts.yMax || axisTop(vMax, opts);
       if (tMax === tMin) tMax = tMin + 1;
       var labels = [];
       for (i = 0; i <= 4; i++) labels.push(opts.fmtAxis ? opts.fmtAxis(yMax * i / 4) : opts.fmt(yMax * i / 4));
@@ -128,7 +140,7 @@
         var seg = [];
         var flush = function () {
           if (seg.length === 1) {
-            svg.appendChild(GT.svgEl('circle', { cx: X(seg[0][0]), cy: Y(seg[0][1]), r: 1.6, class: 'pt ' + cls }));
+            svg.appendChild(GT.svgEl('circle', { cx: X(seg[0][0]), cy: Y(seg[0][1]), r: 2, class: 'pt ' + cls }));
           } else if (seg.length > 1) {
             seg.forEach(function (p, idx) { d += (idx ? 'L' : 'M') + X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1); });
             if (opts.area && opts.series.length === 1) {
@@ -220,5 +232,59 @@
     self.box = box;
     buildLegend();
     draw();
+  };
+
+  // Latency sparkline over a window of {ts, <key>} points. null (timeout) breaks the line and leaves a tick;
+  // false/undefined (not sampled) is skipped. The y-range never zooms in further than 40% of the mean,
+  // so ordinary jitter stays a gentle wiggle instead of looking like spikes.
+  GT.spark = function (width, height) {
+    var PAD = 3;
+    var svg = GT.svgEl('svg', { class: 'spark', width: width, height: height, viewBox: '0 0 ' + width + ' ' + height, 'aria-hidden': 'true' });
+    var line = GT.svgEl('path', { class: 'sp-l' });
+    var miss = GT.svgEl('path', { class: 'sp-x' });
+    var dot = GT.svgEl('circle', { class: 'sp-d', r: 2 });
+    svg.appendChild(line);
+    svg.appendChild(miss);
+    svg.appendChild(dot);
+    var sig = '';
+
+    function set(win, key) {
+      var pts = [];
+      (Array.isArray(win) ? win : []).forEach(function (p) {
+        var v = GT.probe(p[key]);
+        if (v.state !== 'off' && p.ts) pts.push([p.ts, v.state === 'ok' ? v.value : null]);
+      });
+      var vals = pts.filter(function (p) { return p[1] !== null; }).map(function (p) { return p[1]; });
+      var show = pts.length >= 2;
+      var d = '', dx = '', end = null;
+      if (show) {
+        var t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+        var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+        var mean = vals.reduce(function (a, b) { return a + b; }, 0) / (vals.length || 1);
+        var span = Math.max(hi - lo, mean * 0.4, 10);
+        var mid = vals.length ? (hi + lo) / 2 : 0;
+        var X = function (t) { return PAD + (t1 > t0 ? (t - t0) / (t1 - t0) : 0) * (width - PAD * 2); };
+        var Y = function (v) { return height / 2 - (v - mid) / span * (height - PAD * 2); };
+        var pen = false;
+        pts.forEach(function (p) {
+          var x = X(p[0]).toFixed(1);
+          if (p[1] === null) { dx += 'M' + x + ',' + (height - 1) + 'v-5'; pen = false; return; }
+          d += (pen ? 'L' : 'M') + x + ',' + Y(p[1]).toFixed(1);
+          pen = true;
+        });
+        var last = pts[pts.length - 1];
+        if (last[1] !== null) end = [X(last[0]), Y(last[1])];
+      }
+      var next = show + '|' + d + '|' + dx;
+      if (next === sig) return;
+      sig = next;
+      svg.style.visibility = show ? '' : 'hidden';
+      line.setAttribute('d', d);
+      miss.setAttribute('d', dx);
+      dot.style.display = end ? '' : 'none';
+      if (end) { dot.setAttribute('cx', end[0]); dot.setAttribute('cy', end[1]); }
+    }
+
+    return { el: svg, set: set };
   };
 })(window);
