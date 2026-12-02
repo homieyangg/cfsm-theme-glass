@@ -322,8 +322,7 @@
     function build() {
       note.hidden = !st.partial;
       hero.hidden = tools.hidden = !st.servers.length;
-      hero.classList.toggle('nomap', !map.build(st.servers));
-      map.el.hidden = hero.classList.contains('nomap');
+      map.build(st.servers);
       buildTabs();
       buildList();
       renderTiles(Date.now());
