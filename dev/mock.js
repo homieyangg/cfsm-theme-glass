@@ -1,6 +1,6 @@
 /* Preview-only stubs for fetch and WebSocket.
    Query: theme=dark|light (visitor's choice)  pref=dark|light|auto (site default; unset leaves the theme's own fallback)
-          state=edge|empty  bg=mock (worker-style wallpaper)  anon=1 (history over 24h answers 401)
+          state=edge|many|empty  view=cards|table  bg=mock (worker-style wallpaper)  anon=1 (history over 24h answers 401)
           lat=0 (latency details off)  wsmin=<minutes> (socket lifetime)  fail=config|servers  debug=1 (list requests) */
 (function (w) {
   'use strict';
@@ -141,6 +141,42 @@
     de.disk_used = 136 * GB; de.traffic_limit = '1000'; de.net_tx_monthly = 7.1e11; de.net_rx_monthly = 2.0e11;
     de.expire_date = new Date(now + 3 * DAY).toISOString().slice(0, 10);
     de.gpu_info = [{ id: '0', name: 'NVIDIA T4', info: 37.5 }];
+  }
+  // A bigger fleet across more regions: two hosts sharing a country, an offline one, a busy one, paid plans in other currencies.
+  if (q.get('state') === 'many') {
+    var more = [
+      ['dmit-hk', 'DMIT 香港', '亞洲', 'HK', '代理', [24, 27, 26, 31], 2, 0.42, 6.1, 3.8, 'amd64', '6.99', '$', 'month'],
+      ['vultr-seoul', 'Vultr 首爾', '亞洲', 'KR', '遊戲', [44, 47, 52, 49], 4, 0.61, 11.2, 7.9, 'amd64', '12.00', '$', 'month'],
+      ['hinet-taipei', 'HiNet 台北', '亞洲', 'TW', '家用,NAS', [4, 7, 6, 9], 8, 0.33, 21.7, 14.2, 'amd64', '1799', 'NT$', 'month'],
+      ['sakura-osaka', 'Sakura 大阪', '亞洲', 'JP', '備援', [41, 44, 46, 58], 2, 0.18, 1.9, 2.4, 'amd64', '1650', '¥', 'month'],
+      ['linode-mumbai', 'Linode 孟買', '亞洲', 'IN', '', [118, 124, 131, 122], 2, 0.07, 0.4, 0.6, 'amd64', '12.00', '$', 'month'],
+      ['racknerd-la', 'RackNerd 洛杉磯', '美洲', 'US', '備援', [152, 149, 161, 147], 3, 0.12, 2.2, 1.7, 'amd64', '29.98', '$', 'year'],
+      ['ovh-toronto', 'OVH 多倫多', '美洲', 'CA', '', [201, 196, 213, 205], 4, 0.27, 3.4, 2.9, 'amd64', '6.50', '$', 'month'],
+      ['magalu-saopaulo', 'Magalu 聖保羅', '美洲', 'BR', '測試', [328, 335, 341, 322], 2, 0.05, 0.2, 0.3, 'amd64', '0', '$', 'month'],
+      ['hetzner-london', 'Hetzner 倫敦', '歐洲', 'GB', '郵件', [262, 251, 248, 270], 4, 0.31, 5.7, 4.1, 'arm64', '6.49', '€', 'month'],
+      ['scaleway-paris', 'Scaleway 巴黎', '歐洲', 'FR', '', [255, 247, 243, 266], 2, 0.09, 0.9, 1.1, 'amd64', '9.99', '€', 'month'],
+      ['netcup-amsterdam', 'Netcup 阿姆斯特丹', '歐洲', 'NL', '備份', [258, 249, 252, 271], 6, 0.88, 37.4, 22.5, 'amd64', '8.74', '€', 'month'],
+      ['bh-sydney', 'BinaryLane 雪梨', '大洋洲', 'AU', '', [138, 142, 151, 146], 2, 0.14, 1.4, 1.2, 'amd64', '9.00', '$', 'month']
+    ].map(function (r, i) {
+      var cores = r[6];
+      return host({ id: r[0], name: r[1], server_group: r[2], region: r[3], tags: r[4], lat: r[5],
+        arch: r[10], cpu_info: r[10] === 'arm64' ? 'Ampere Altra' : 'AMD EPYC 7763', cpu_cores: cores, os: i % 3 === 0 ? 'Debian GNU/Linux 12 (bookworm)' : 'Ubuntu 24.04.4 LTS',
+        kernel_version: '6.8.0-49-generic', ram_total: cores * 2 * GB, ram_used: cores * 2 * GB * (0.2 + (i % 5) * 0.12),
+        disk_total: (40 + cores * 20) * GB, disk_used: (40 + cores * 20) * GB * (0.15 + (i % 4) * 0.17),
+        cpu: (r[7] / cores) * 100 * (1 + (i % 3) * 0.6), load_avg: [r[7], r[7] * 0.9, r[7] * 0.8].map(function (x) { return x.toFixed(2); }).join(' '),
+        net_in_speed: r[9] * 9000, net_out_speed: r[8] * 9000, net_rx: r[9] * 4e10, net_tx: r[8] * 4e10,
+        net_rx_monthly: r[9] * 3e9, net_tx_monthly: r[8] * 3e9, processes: 120 + cores * 20, tcp_conn: 10 + cores * 9, udp_conn: 3,
+        boot_time: String(now - (5 + i * 7) * DAY - i * 3600000), price: r[11], currency: r[12], billing_cycle: r[13],
+        auto_renewal: '1', expire_date: r[11] === '0' ? '' : new Date(now + (12 + i * 23) * DAY).toISOString().slice(0, 10),
+        disk: { read_bps: 3000 * i, write_bps: 40000 + 9000 * i, read_iops: i, write_iops: 8 + i, await_ms: 0.9, util: 0.8 + i / 10 } });
+    });
+    more[7].last_updated = now - 47 * MIN; more[7].net_in_speed = 0; more[7].net_out_speed = 0;
+    more[10].cpu = 91.4; more[10].load_avg = '5.71 5.12 4.80';
+    more[1].loss_cm = 3; more[1].loss = lossWindow('cm');
+    servers = servers.concat(more);
+  }
+  if (q.get('view')) {
+    try { w.localStorage.setItem('theme_view_mode', q.get('view')); } catch (e) { /* ignore */ }
   }
   if (q.get('state') === 'empty') servers = [];
 
