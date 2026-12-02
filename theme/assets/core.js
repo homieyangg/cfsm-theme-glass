@@ -222,12 +222,35 @@
     items.forEach(function (it) { box.appendChild(GT.el('span', { class: it[0] }, [GT.el('i'), GT.el('span', { text: it[1] })])); });
     return box;
   };
+  // One tick per tone, rebuilt only when the sequence changes.
+  GT.ticks = function (box, tones) {
+    var sig = tones.join(',');
+    if (box._sig === sig) return;
+    box._sig = sig;
+    box.textContent = '';
+    tones.forEach(function (t) { box.appendChild(GT.el('i', { class: t })); });
+  };
+  GT.nodeHas = function (s, n) {
+    return GT.probe(s['ping_' + n.key]).state !== 'off' || GT.probe(s['loss_' + n.key]).state !== 'off';
+  };
+  // Per-node latency only belongs on the home page when the site has it switched on; that switch is also what
+  // makes the server send the sample windows the sparklines and the matrix are drawn from.
+  GT.nodesOf = function (list) {
+    if ((GT.state.sysConfig || {}).show_three_net_details !== true) return [];
+    return GT.NODES.filter(function (n) { return list.some(function (s) { return GT.nodeHas(s, n); }); });
+  };
+  // Span of the latency sample window as text ("2 小時"), or '' when the server does not state it.
+  GT.windowText = function () {
+    var h = GT.num(((GT.state.config || {}).latency_window || {}).hours);
+    return !h ? '' : h >= 1 ? h + ' 小時' : Math.round(h * 60) + ' 分鐘';
+  };
   GT.lossLevel = function (p) {
     if (p.state === 'timeout') return 'bad';
     return p.state === 'ok' && p.value >= 5 ? 'bad' : p.state === 'ok' && p.value > 0 ? 'warn' : '';
   };
 
-  GT.level = function (pct) { return pct >= 95 ? 'bad' : pct >= 80 ? 'warn' : ''; };
+  GT.USE_STEPS = [80, 95];
+  GT.level = function (pct) { return pct >= GT.USE_STEPS[1] ? 'bad' : pct >= GT.USE_STEPS[0] ? 'warn' : ''; };
   GT.usage = function (s) {
     var rt = GT.num(s.ram_total), dt = GT.num(s.disk_total);
     return {
@@ -236,28 +259,31 @@
       disk: dt > 0 ? GT.clampPct(GT.num(s.disk_used) / dt * 100) : 0
     };
   };
-  // The single most severe thing worth flagging for a server, or null when it needs no attention.
-  GT.attention = function (s, now) {
-    if (!GT.isOnline(s, now)) return { level: 'bad', text: '離線' };
+  // Everything about a host that deserves a line in the attention list, as {rank, level, why, value}; rank 0 is
+  // the most urgent. An offline host reports only that, since its other numbers are stale.
+  GT.issues = function (s, now) {
+    if (!GT.isOnline(s, now)) return [{ rank: 0, level: 'bad', why: '主機離線', value: GT.fmtAgo(s.last_updated, now) }];
     var u = GT.usage(s);
-    var found = [];
+    var out = [];
     [['cpu', 'CPU'], ['ram', '記憶體'], ['disk', '磁碟']].forEach(function (m) {
       var lv = GT.level(u[m[0]]);
-      if (lv) found.push({ level: lv, text: m[1] + ' ' + Math.round(u[m[0]]) + '%' });
+      if (lv) out.push({ rank: lv === 'bad' ? 1 : 3, level: lv, why: m[1] + ' 使用率偏高', value: GT.fmtPct(u[m[0]], 1) });
     });
-    GT.NODES.forEach(function (n) {
-      if (GT.probe(s['ping_' + n.key]).state === 'timeout') found.push({ level: 'warn', text: '延遲逾時' });
+    GT.nodesOf([s]).forEach(function (n) {
+      var p = GT.probe(s['ping_' + n.key]);
       var l = GT.probe(s['loss_' + n.key]);
-      if (l.state === 'ok' && l.value >= 5) found.push({ level: 'warn', text: '遺失 ' + Math.round(l.value) + '%' });
+      if (p.state === 'timeout') out.push({ rank: 2, level: 'bad', why: GT.nodeLabel(n) + ' 探測逾時', value: '逾時' });
+      else if (l.state === 'ok' && l.value > 0) out.push({ rank: l.value >= 5 ? 2 : 4, level: l.value >= 5 ? 'bad' : 'loss', why: GT.nodeLabel(n) + ' 封包遺失', value: GT.probeText(l, '%') });
     });
-    for (var i = 0; i < found.length; i++) if (found[i].level === 'bad') return found[i];
-    return found[0] || null;
+    return out;
   };
 
-  // Percentage text plus its bar; value and fill pick up the warn/bad level together.
+  // A percentage readout for GT.setMeter: the figure with its unit set smaller after it.
+  GT.pctNode = function () { return GT.el('b', { class: 'v' }, [GT.el('span'), GT.el('small', { text: '%' })]); };
+  // Percentage readout plus its tick meter; value and fill pick up the warn/bad level together.
   GT.setMeter = function (valNode, barNode, pct) {
     var lv = GT.level(pct);
-    GT.setText(valNode, GT.fmtPct(pct, 1));
+    GT.setText(valNode.firstChild, pct.toFixed(1));
     valNode.classList.toggle('warn', lv === 'warn');
     valNode.classList.toggle('bad', lv === 'bad');
     var wv = pct.toFixed(1) + '%';
@@ -327,7 +353,7 @@
     var t = new Date(d).getTime();
     if (!d || !isFinite(t)) return null;
     var left = Math.ceil((t - Date.now()) / 86400000);
-    return { date: d.slice(0, 10), left: left >= 0 ? '剩 ' + left + ' 天' : '已過期', level: left < 0 ? 'bad' : left <= 7 ? 'warn' : '' };
+    return { date: d.slice(0, 10), days: left, left: left >= 0 ? '剩 ' + left + ' 天' : '已過期', level: left < 0 ? 'bad' : left <= 7 ? 'warn' : '' };
   };
 
   GT.trafficUsage = function (s) {

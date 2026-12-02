@@ -1,9 +1,10 @@
-/* Map variant A: country outlines, with every country that has hosts filled by the state of those hosts.
+/* Map variant A: country outlines, one shape per country that has hosts for the map to tint by their state.
    Shapes are Natural Earth 110m countries (public domain) on the map grid, in tenths of a cell, as "CC:path". */
 (function (w) {
   'use strict';
 
   var GT = w.GT;
+  var RASTER = 4; // land lookup resolution, samples per grid cell
   var SHAPES =
     'FJ:M1200 354l0 2-4 2-1-1 2-1 1 0zM1194 360l1-1 1 1-1 2-2 1-2-1 0-1 1-2z|TZ:M713 296l1 1 12 7 0 3 5 4-2 4 0 2 3 3-1 2 0 3 2 6 1 1-2 2-4 2-2 0-1 1-2 0-1 1-4-1-3 0-1-5-1-2-1-1-3-1-4-2-1 0-2-1-1-5-2-2-1-3 0-5 1 0 1-2 3-3-1-1 0-2 1-1 0' +
     '-2-2-2 2-1z|EH:M571 193l-11 0 0 10-3 0-1 2 1 5-13 0-1 2 0-2 8 0 0-2 2-1 1-6 4-4 2-5 1 0 1-3 6 0 1-1 2 0z|CA:M190 104l-9-6-6-1-2-4 1-2-4-2-1-3-4-2 0-2 2-2 0-3-6-2-3-5-6-4-4-4-6 4-3-3-2-1-4-1-3-1 0-36 6 1 6 2 3 0 3-1 4-1 5 0 5-2 5-1' +
@@ -162,7 +163,7 @@
   GT.mapKinds.a = function (svg, legend) {
     var shapes = {};
     var land = '';
-    var marks = [];
+    var mask = null;
     SHAPES.split('|').forEach(function (s) {
       var i = s.indexOf(':');
       shapes[s.slice(0, i)] = s.slice(i + 1);
@@ -175,14 +176,37 @@
     svg.appendChild(world);
     GT.keys(legend, [['ok', '全部線上'], ['part', '部分離線'], ['off', '全部離線']]);
 
+    // The land is drawn once into a small bitmap, so label placement can ask "is this spot on land" thousands of
+    // times per layout without touching the path. Without a canvas every spot counts as open water.
+    function rasterize() {
+      try {
+        var c = document.createElement('canvas');
+        c.width = GT.mapGrid.cols * RASTER;
+        c.height = GT.mapGrid.rows * RASTER;
+        var ctx = c.getContext('2d');
+        ctx.scale(RASTER / 10, RASTER / 10);
+        ctx.fill(new Path2D(land));
+        var px = ctx.getImageData(0, 0, c.width, c.height).data;
+        var out = { w: c.width, h: c.height, bits: new Uint8Array(c.width * c.height) };
+        for (var i = 0; i < out.bits.length; i++) out.bits[i] = px[i * 4 + 3] > 127 ? 1 : 0;
+        return out;
+      } catch (e) {
+        return false;
+      }
+    }
+
     return {
-      // Places too small for a shape at this scale (Singapore, Hong Kong) are carried by their anchor dot alone.
+      // One outline per group, or null for places too small for a shape at this scale (Singapore, Hong Kong),
+      // which their anchor dot carries alone.
       bind: function (groups) {
         lit.textContent = '';
-        marks = groups.map(function (g) { return shapes[g.code] ? lit.appendChild(GT.svgEl('path', { d: shapes[g.code] })) : null; });
+        return groups.map(function (g) { return shapes[g.code] ? lit.appendChild(GT.svgEl('path', { d: shapes[g.code] })) : null; });
       },
-      paint: function (groups) {
-        groups.forEach(function (g, i) { if (marks[i]) GT.setAttr(marks[i], 'class', 'ct ' + g.state + (g.dim ? ' dim' : '')); });
+      // Whether a grid position is on land.
+      land: function (x, y) {
+        if (mask === null) mask = rasterize();
+        var cx = Math.floor(x * RASTER), cy = Math.floor(y * RASTER);
+        return !!mask && cx >= 0 && cy >= 0 && cx < mask.w && cy < mask.h && mask.bits[cy * mask.w + cx] === 1;
       }
     };
   };

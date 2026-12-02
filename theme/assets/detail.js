@@ -1,4 +1,4 @@
-/* Host page: current state tiles, host facts, latency per node, history charts. Reads the shared fleet state; only history is fetched here. */
+/* Host page: current state readouts, host facts, latency per node, history charts. Reads the shared fleet state; only history is fetched here. */
 (function (w) {
   'use strict';
 
@@ -121,13 +121,13 @@
   }
 
   function kpi(label) {
-    var r = { val: el('b', { class: 'kpi-v' }), bar: el('i'), sub: el('div', { class: 'kpi-d' }) };
-    r.el = el('div', { class: 'panel kpi' }, [el('div', { class: 'kpi-l', text: label }), r.val, el('div', { class: 'bar' }, [r.bar]), r.sub]);
+    var r = { val: GT.pctNode(), bar: el('i'), sub: el('div', { class: 'ft' }) };
+    r.el = el('div', { class: 'sum' }, [el('div', { class: 'k', text: label }), el('div', { class: 'big' }, [r.val]), el('div', { class: 'bar' }, [r.bar]), r.sub]);
     return r;
   }
 
   function section(title, child, extra) {
-    return el('section', { class: 'sec' }, [el('div', { class: 'sec-h' }, [el('h2', { class: 'sec-t', text: title }), extra || null]), child]);
+    return el('section', { class: 'band row' }, [el('div', { class: 'bh' }, [el('h2', { class: 'k', text: title }), extra || null]), child]);
   }
 
   GT.views = GT.views || {};
@@ -151,28 +151,28 @@
     var flag = el('img', { class: 'flag big', alt: '', hidden: true });
     var name = el('span', { class: 'ph-name' });
     var osIcon = el('img', { class: 'osi', alt: '', hidden: true });
-    var sub = { st: el('span'), os: el('span', { class: 'os' }, [osIcon, el('span')]), up: el('span') };
+    var sub = { st: el('span', { class: 'st' }, [el('i'), el('span')]), os: el('span', { class: 'os' }, [osIcon, el('span')]), up: el('span') };
     head.appendChild(el('h1', { class: 'ph-title' }, [flag, name]));
     head.appendChild(el('p', { class: 'ph-sub sep' }, [sub.st, sub.os, sub.up]));
 
     var k = { cpu: kpi('CPU'), ram: kpi('記憶體'), disk: kpi('磁碟') };
-    var net = { up: el('b'), down: el('b'), sub: el('div', { class: 'kpi-d' }) };
-    var netEl = el('div', { class: 'panel kpi' }, [
-      el('div', { class: 'kpi-l', text: '網路' }),
-      el('div', { class: 'kpi-n' }, [el('span', {}, [el('i', { text: '↑' }), net.up]), el('span', {}, [el('i', { text: '↓' }), net.down])]),
+    var net = { up: el('b'), down: el('b'), sub: el('div', { class: 'ft' }) };
+    var netEl = el('div', { class: 'sum' }, [
+      el('div', { class: 'k', text: '網路' }),
+      el('div', { class: 'kpi-n num' }, [el('span', {}, [el('i', { text: '↑' }), net.up]), el('span', {}, [el('i', { text: '↓' }), net.down])]),
       net.sub
     ]);
-    var sysBox = el('div', { class: 'panel facts' });
-    var infoBox = el('div', { class: 'panel facts' });
+    var sysBox = el('div', { class: 'facts' });
+    var infoBox = el('div', { class: 'facts' });
     var latBox = el('div', { class: 'ltiles' });
     var latSec = section('延遲', latBox, GT.keys(el('div', { class: 'keys' }), GT.latKeys()));
     var rangeBox = el('div', { class: 'seg scroll', role: 'group', 'aria-label': '時間範圍' });
     var noteBox = el('div', { class: 'note', hidden: true });
-    var wideBox = el('div', { class: 'panel chart-card wide', hidden: true });
+    var wideBox = el('div', { class: 'chart-card wide', hidden: true });
     var chartBox = el('div', { class: 'charts' });
     var histBox = el('div', { class: 'hist' }, [noteBox, wideBox, chartBox]);
 
-    body.appendChild(el('div', { class: 'kpis' }, [k.cpu.el, k.ram.el, k.disk.el, netEl]));
+    body.appendChild(el('div', { class: 'summary kpis row' }, [k.cpu.el, k.ram.el, k.disk.el, netEl]));
     body.appendChild(el('div', { class: 'cols' }, [section('系統', sysBox), section('網路與費用', infoBox)]));
     body.appendChild(latSec);
     body.appendChild(section('歷史', histBox, rangeBox));
@@ -197,8 +197,8 @@
       if (icon && osIcon.getAttribute('src') !== icon) osIcon.setAttribute('src', icon);
       osIcon.hidden = !icon;
       GT.setText(name, srv.name || '-');
-      GT.setText(sub.st, online ? '線上' : '離線 · 最後回報 ' + GT.fmtAgo(srv.last_updated, now));
-      sub.st.className = online ? '' : 'bad';
+      GT.setText(sub.st.lastChild, online ? '線上' : '離線 · 最後回報 ' + GT.fmtAgo(srv.last_updated, now));
+      sub.st.className = online ? 'st ok' : 'st off';
       body.classList.toggle('stale', !online);
       GT.setText(sub.os.lastChild, [srv.os, srv.arch].filter(Boolean).join(' · '));
       GT.setText(sub.up, online && GT.bootMs(srv.boot_time) ? '已運作 ' + GT.fmtUptime(srv.boot_time, now) : '');
@@ -223,25 +223,24 @@
       var cells = Math.min(STRIP_MAX_CELLS, GT.num(((st.config || {}).latency_window || {}).points) || 20);
       latBox.textContent = '';
       latBox._rows = nodes.map(function (n) {
-        var r = { node: n, strip: GT.strip(cells), val: el('b'), loss: el('span', { class: 'll' }) };
-        latBox.appendChild(el('div', { class: 'panel ltile' }, [
-          el('div', { class: 'k', text: GT.nodeLabel(n) }), el('div', { class: 'ltile-v' }, [r.val, r.loss]), r.strip.el
+        var r = { node: n, strip: GT.strip(cells), val: el('b'), unit: el('small'), loss: el('span', { class: 'll' }) };
+        latBox.appendChild(el('div', { class: 'ltile' }, [
+          el('div', { class: 'lt-h' }, [el('span', { text: GT.nodeLabel(n) }), r.loss]), el('div', { class: 'lt-v num' }, [r.val, r.unit]), r.strip.el
         ]));
         return r;
       });
     }
 
     function renderLatency() {
-      var nodes = GT.NODES.filter(function (n) {
-        return GT.probe(srv['ping_' + n.key]).state !== 'off' || GT.probe(srv['loss_' + n.key]).state !== 'off';
-      });
+      var nodes = GT.NODES.filter(function (n) { return GT.nodeHas(srv, n); });
       var sig = nodes.map(function (n) { return n.key; }).join(',');
       if (latBox._sig !== sig) { latBox._sig = sig; buildLatency(nodes); }
       latSec.hidden = !nodes.length;
       latBox._rows.forEach(function (r) {
         var p = GT.probe(srv['ping_' + r.node.key]);
         var l = GT.probe(srv['loss_' + r.node.key]);
-        GT.setText(r.val, GT.probeText(p, ' ms'));
+        GT.setText(r.val, GT.probeText(p, ''));
+        GT.setText(r.unit, p.state === 'ok' ? 'ms' : '');
         r.val.className = GT.latLevel(p);
         GT.setText(r.loss, GT.lossText(p, l));
         r.loss.className = 'll ' + GT.lossLevel(l);
@@ -316,7 +315,7 @@
         addChart(holder, d);
       });
       defs.grid.filter(hasData).forEach(function (d) {
-        var holder = el('div', { class: 'panel chart-card' });
+        var holder = el('div', { class: 'chart-card' });
         chartBox.appendChild(holder);
         addChart(holder, d);
       });

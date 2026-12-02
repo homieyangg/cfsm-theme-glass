@@ -1,5 +1,6 @@
-/* World map on the home page: one flag per country that has hosts, each a button that filters the list below.
-   The land, and what the colours stand for, come from the variant registered in GT.mapKinds. */
+/* World map on the home page: every country with hosts is tinted by the state of those hosts and carries a dot at
+   its data-centre city plus, where one fits, a name label. Outline, dot and label all filter the list below.
+   The land comes from the variant registered in GT.mapKinds. */
 (function (w) {
   'use strict';
 
@@ -10,13 +11,18 @@
   var ROWS = 49;
   var LAT_TOP = 76;
   var LAT_STEP = 2.598;
-  var STEM = 7; // px between a flag and its anchor dot while nothing is in the way
-  var DOT = 4.5; // half the space kept clear around an anchor dot
-  var GAP = 4;
-  var NEAR = 30; // anchors closer than this many px count as one cluster
+  var STEM = 9; // px between a label and its anchor dot while nothing is in the way
+  var DOT = 5; // half the space kept clear around an anchor dot
+  var GAP = 3;
+  var NEAR = 44; // anchors closer than this many px count as one cluster
   var TURNS = 16; // directions tried around an anchor
-  var RINGS = 16;
-  var RING_STEP = 5;
+  var RINGS = 14;
+  var RING_STEP = 6;
+  var LAND_COST = 8; // px of extra reach a label accepts for each of its sample points it keeps off land
+  var TURN_COST = 1.2; // px of reach one step away from the preferred side is worth
+  var ROOMY = 520; // narrower maps only try labels for a handful of countries
+  var ROOMY_MAX = 5;
+  var EDGE = 0.85; // a lone anchor past this share of the width sends its label west
   var TIP_HOSTS = 6;
   // One representative data-centre city per ISO country code, as "CC lat lon". The API only reports the country,
   // so every host in a country shares that city's pin (the United States resolves to Ashburn).
@@ -66,14 +72,39 @@
 
   function clamp(v, lo, hi) { return Math.min(Math.max(v, lo), hi); }
 
-  function free(a, x, y, seated, boxes, width, height) {
-    if (x < a.w / 2 || x > width - a.w / 2 || y < a.h / 2 || y > height - a.h / 2) return false;
-    return !boxes.some(function (b) { return Math.abs(b.ax - x) < a.w / 2 + DOT && Math.abs(b.ay - y) < a.h / 2 + DOT; }) &&
-      !seated.some(function (b) { return Math.abs(b.x - x) < (a.w + b.w) / 2 + GAP && Math.abs(b.y - y) < (a.h + b.h) / 2 + GAP; });
+  // Where a stem meets its label: the point of the box nearest the anchor.
+  function foot(a, x, y) {
+    return { x: clamp(a.ax, x - a.w / 2, x + a.w / 2), y: clamp(a.ay, y - a.h / 2, y + a.h / 2) };
+  }
+  function turn(p, q, r) { return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x); }
+  function crosses(p1, p2, p3, p4) {
+    return turn(p1, p2, p3) * turn(p1, p2, p4) < 0 && turn(p3, p4, p1) * turn(p3, p4, p2) < 0;
+  }
+  // Whether the segment p-q passes through a box centred on (x, y).
+  function cuts(p, q, x, y, bw, bh) {
+    var l = x - bw / 2, r = x + bw / 2, t = y - bh / 2, b = y + bh / 2;
+    var inside = function (pt) { return pt.x > l && pt.x < r && pt.y > t && pt.y < b; };
+    var c = [{ x: l, y: t }, { x: r, y: t }, { x: r, y: b }, { x: l, y: b }];
+    return inside(p) || inside(q) || crosses(p, q, c[0], c[1]) || crosses(p, q, c[1], c[2]) || crosses(p, q, c[2], c[3]) || crosses(p, q, c[3], c[0]);
   }
 
-  // The side a flag would rather sit on: straight above a lone anchor, away from its neighbours in a cluster.
-  function aim(a, boxes) {
+  // A spot is free when the label stays on the map and neither it nor its stem touches a dot, a seated label or a
+  // seated stem.
+  function free(a, x, y, seated, boxes, width, height) {
+    if (x < a.w / 2 || x > width - a.w / 2 || y < a.h / 2 || y > height - a.h / 2) return false;
+    if (boxes.some(function (b) { return Math.abs(b.ax - x) < a.w / 2 + DOT && Math.abs(b.ay - y) < a.h / 2 + DOT; })) return false;
+    var from = { x: a.ax, y: a.ay };
+    var to = foot(a, x, y);
+    return !seated.some(function (b) {
+      var bFrom = { x: b.ax, y: b.ay };
+      return (Math.abs(b.x - x) < (a.w + b.w) / 2 + GAP && Math.abs(b.y - y) < (a.h + b.h) / 2 + GAP) ||
+        cuts(from, to, b.x, b.y, b.w + GAP, b.h + GAP) || cuts(bFrom, b.foot, x, y, a.w + GAP, a.h + GAP) || crosses(from, to, bFrom, b.foot);
+    });
+  }
+
+  // The side a label would rather sit on: away from its neighbours in a cluster, and for a lone anchor east,
+  // towards the middle of the map when it sits near the right edge.
+  function aim(a, boxes, width) {
     var ux = 0, uy = 0;
     a.crowd = 0;
     boxes.forEach(function (b) {
@@ -84,67 +115,97 @@
       ux += dx / (d || 1);
       uy += dy / (d || 1);
     });
-    a.turn = Math.abs(ux) + Math.abs(uy) < 0.01 ? -Math.PI / 2 : Math.atan2(uy, ux);
+    a.turn = Math.abs(ux) + Math.abs(uy) < 0.01 ? (a.ax > width * EDGE ? Math.PI : 0) : Math.atan2(uy, ux);
   }
 
-  // Flags are seated one at a time, those in the thickest clusters first. Each takes the free spot nearest its
-  // anchor, trying its preferred side before swinging round to the others, and never covers a flag or any dot.
-  function spread(boxes, width, height) {
+  // Share of a label's footprint that would cover land, counted on its centre, corners and side midpoints.
+  function landHits(a, x, y, onLand) {
+    var n = 0;
+    [-1, 0, 1].forEach(function (i) {
+      [-1, 0, 1].forEach(function (j) { if ((i || !j) && onLand(x + i * a.w / 2, y + j * a.h / 2)) n++; });
+    });
+    return n;
+  }
+
+  // Labels are seated one at a time, those in the thickest clusters first. Each takes the cheapest free spot:
+  // close to its anchor, over open water, on its preferred side. A label with no free spot is marked lost and
+  // left off rather than laid over something else.
+  function spread(boxes, width, height, onLand) {
     var seated = [];
-    boxes.forEach(function (a) { aim(a, boxes); });
+    boxes.forEach(function (a) { aim(a, boxes, width); });
     boxes.slice().sort(function (a, b) { return b.crowd - a.crowd; }).forEach(function (a) {
-      var found = false;
-      for (var ring = 0; ring < RINGS && !found; ring++) {
-        for (var t = 0; t < TURNS && !found; t++) {
+      var best = Infinity;
+      a.lost = true;
+      for (var ring = 0; ring < RINGS; ring++) {
+        for (var t = 0; t < TURNS; t++) {
           var angle = a.turn + (t % 2 ? 1 : -1) * Math.ceil(t / 2) * 2 * Math.PI / TURNS;
           var ux = Math.cos(angle), uy = Math.sin(angle);
-          // Far enough that the flag's edge clears the dot by the stem, plus one step per ring.
+          // Far enough that the label's edge clears the dot by the stem, plus one step per ring.
           var reach = Math.min(a.w / 2 / Math.abs(ux || 1e-6), a.h / 2 / Math.abs(uy || 1e-6)) + STEM + ring * RING_STEP;
-          a.x = a.ax + ux * reach;
-          a.y = a.ay + uy * reach;
-          found = free(a, a.x, a.y, seated, boxes, width, height);
+          var x = a.ax + ux * reach, y = a.ay + uy * reach;
+          var cost = ring * RING_STEP + Math.ceil(t / 2) * TURN_COST;
+          if (cost >= best || !free(a, x, y, seated, boxes, width, height)) continue;
+          cost += landHits(a, x, y, onLand) * LAND_COST;
+          if (cost < best) { best = cost; a.x = x; a.y = y; a.lost = false; }
         }
       }
-      a.x = clamp(a.x, a.w / 2, width - a.w / 2);
-      a.y = clamp(a.y, a.h / 2, height - a.h / 2);
+      if (a.lost) return;
+      a.foot = foot(a, a.x, a.y);
       seated.push(a);
     });
   }
 
+  function degree(v, pos, neg) { return v === 0 ? '0°' : Math.abs(v) + '°' + (v > 0 ? pos : neg); }
+
   GT.worldMap = function (onPick) {
     var svg = GT.svgEl('svg', { viewBox: '0 0 ' + COLS + ' ' + ROWS, 'aria-hidden': 'true' });
+    var grat = svg.appendChild(GT.svgEl('g', { class: 'grat' }));
     var stems = GT.svgEl('g', { class: 'stems' });
     var tip = el('div', { class: 'tip', hidden: true });
     var stage = el('div', { class: 'map-s', role: 'group', 'aria-label': '有主機的國家' }, [svg, tip]);
-    var legend = el('div', { class: 'map-k' });
-    var box = el('div', { class: 'panel map' }, [el('div', { class: 'map-h' }, [el('span', { text: '地區分布' }), legend]), stage]);
+    var legend = el('div', { class: 'keys' });
+    var box = el('div', { class: 'mapp' }, [el('div', { class: 'bh' }, [el('span', { class: 'k', text: '節點分布' }), legend]), stage]);
     var kind = (GT.mapKinds[GT.mapKind] || GT.mapKinds[Object.keys(GT.mapKinds)[0]])(svg, legend);
     var groups = [];
     var pins = [];
     var active = null;
     var picked = null;
+    var lit = null;
     var tipPin = null;
     var watcher = w.ResizeObserver ? new w.ResizeObserver(function () { layout(); }) : null;
     svg.appendChild(stems);
     if (watcher) watcher.observe(stage);
 
+    // Graticule every 30 degrees, labelled along the left and bottom edges.
+    (function () {
+      var x, lat;
+      for (x = 10; x < COLS; x += 10) {
+        grat.appendChild(GT.svgEl('line', { x1: x, x2: x, y1: 0, y2: ROWS }));
+        stage.insertBefore(el('span', { class: 'gl lon', style: 'left:' + (x / COLS * 100).toFixed(2) + '%', text: degree(x * 360 / COLS - 180, 'E', 'W') }), tip);
+      }
+      for (lat = 60; lat >= -30; lat -= 30) {
+        var y = (LAT_TOP - lat) / LAT_STEP;
+        grat.appendChild(GT.svgEl('line', { x1: 0, x2: COLS, y1: y.toFixed(2), y2: y.toFixed(2) }));
+        stage.insertBefore(el('span', { class: 'gl lat', style: 'top:' + (y / ROWS * 100).toFixed(2) + '%', text: degree(lat, 'N', 'S') }), tip);
+      }
+    })();
+
     function layout() {
       var width = stage.clientWidth;
       if (!width || !pins.length) return;
       var k = width / COLS;
-      var boxes = pins.map(function (p) {
-        var bw = p.btn.offsetWidth, bh = p.btn.offsetHeight;
-        return { ax: p.g.x * k, ay: p.g.y * k, w: bw, h: bh, fw: p.flag.offsetWidth };
-      });
-      spread(boxes, width, ROWS * k);
+      var boxes = pins.map(function (p) { return { ax: p.g.x * k, ay: p.g.y * k, w: p.lbl.offsetWidth, h: p.lbl.offsetHeight, lost: true }; });
+      if (width >= ROOMY || pins.length <= ROOMY_MAX) spread(boxes, width, ROWS * k, function (x, y) { return kind.land(x / k, y / k); });
       pins.forEach(function (p, i) {
         var b = boxes[i];
         p.box = b;
-        p.btn.style.left = b.x.toFixed(1) + 'px';
-        p.btn.style.top = b.y.toFixed(1) + 'px';
-        p.stem.setAttribute('x2', ((b.x - b.w / 2 + b.fw / 2) / k).toFixed(2));
-        p.stem.setAttribute('y2', (b.y / k).toFixed(2));
+        if (b.lost) return;
+        p.lbl.style.left = b.x.toFixed(1) + 'px';
+        p.lbl.style.top = b.y.toFixed(1) + 'px';
+        p.stem.setAttribute('x2', (b.foot.x / k).toFixed(2));
+        p.stem.setAttribute('y2', (b.foot.y / k).toFixed(2));
       });
+      paint();
       if (tipPin) placeTip();
     }
 
@@ -152,28 +213,28 @@
       var on = GT.isOnline(s, now);
       return el('div', { class: 'tip-r' + (on ? '' : ' out') }, [
         el('span', { text: s.name || '-' }),
-        el('span', { class: on ? '' : 'bad', text: on ? '↑ ' + GT.fmtSpeed(s.net_out_speed) + '　↓ ' + GT.fmtSpeed(s.net_in_speed) : '離線' })
+        el('span', { class: on ? 'num' : 'bad', text: on ? '↑ ' + GT.fmtSpeed(s.net_out_speed) + '　↓ ' + GT.fmtSpeed(s.net_in_speed) : '離線' })
       ]);
     }
 
     function fillTip(now) {
       var g = tipPin.g;
-      var head = el('div', { class: 'tip-h sep' }, [el('span', {}, [el('b', { text: GT.regionName(g.code) })]), el('span', { text: g.hosts.length + ' 台' })]);
-      if (g.note) head.appendChild(el('span', {}, [el('b', { class: g.tone, text: g.note })]));
       tip.textContent = '';
-      tip.appendChild(head);
+      tip.appendChild(el('div', { class: 'tip-h' }, [el('b', { text: GT.regionName(g.code) }), el('span', { class: 'num', text: g.hosts.length + ' 台' })]));
       g.hosts.slice(0, TIP_HOSTS).forEach(function (s) { tip.appendChild(tipRow(s, now)); });
       if (g.hosts.length > TIP_HOSTS) tip.appendChild(el('div', { class: 'tip-m', text: '另 ' + (g.hosts.length - TIP_HOSTS) + ' 台' }));
     }
 
-    // Above the flag when there is room, below the anchor when not, and never past the sides of the map.
+    // Above the dot and its label when there is room, below them when not, and never past the sides of the map.
     function placeTip() {
       var b = tipPin.box;
       if (!b) return;
       var tw = tip.offsetWidth, th = tip.offsetHeight;
-      var top = b.y - b.h / 2 - 8 - th;
-      if (top < -stage.offsetTop) top = Math.max(b.y + b.h / 2, b.ay + DOT) + 8;
-      tip.style.left = clamp(b.x - tw / 2, 0, Math.max(0, stage.clientWidth - tw)).toFixed(1) + 'px';
+      var up = b.lost ? b.ay - DOT : Math.min(b.ay - DOT, b.y - b.h / 2);
+      var down = b.lost ? b.ay + DOT : Math.max(b.ay + DOT, b.y + b.h / 2);
+      var top = up - 8 - th;
+      if (top < -stage.offsetTop) top = down + 8;
+      tip.style.left = clamp(b.ax - tw / 2, 0, Math.max(0, stage.clientWidth - tw)).toFixed(1) + 'px';
       tip.style.top = top.toFixed(1) + 'px';
     }
 
@@ -189,44 +250,53 @@
       tip.hidden = true;
     }
 
+    // Outline, dot and label all answer the pointer the same way. A tap would leave the tooltip stuck open, so
+    // it is for pointers that hover and for keyboard focus on the dot.
+    function hook(node, p) {
+      node.addEventListener('click', function () { onPick(p.g.code); });
+      node.addEventListener('pointerenter', function (e) { if (e.pointerType !== 'touch') showTip(p); });
+      node.addEventListener('pointerleave', function () { hideTip(p); });
+    }
+
     function buildPin(g) {
-      var p = { g: g, flag: el('img', { class: 'flag', src: GT.flagUrl(g.code), alt: '' }), count: el('span', { class: 'pin-c' }) };
-      p.btn = el('button', { class: 'pin', type: 'button' }, [p.flag, kind.counts ? p.count : null]);
-      p.dot = el('i', { class: 'pin-a' });
-      p.dot.style.left = (g.x / COLS * 100).toFixed(2) + '%';
-      p.dot.style.top = (g.y / ROWS * 100).toFixed(2) + '%';
-      p.stem = GT.svgEl('line', { x1: g.x.toFixed(2), y1: g.y.toFixed(2), x2: g.x.toFixed(2), y2: g.y.toFixed(2) });
-      p.btn.addEventListener('click', function () { onPick(g.code); });
-      // A tap would leave the tooltip stuck open, so it is for pointers that hover and for keyboard focus.
-      p.btn.addEventListener('pointerenter', function (e) { if (e.pointerType !== 'touch') showTip(p); });
-      p.btn.addEventListener('pointerleave', function () { hideTip(p); });
+      var p = { g: g, count: el('b') };
+      p.btn = el('button', { class: 'pin-a', type: 'button' });
+      p.btn.style.left = (g.x / COLS * 100).toFixed(2) + '%';
+      p.btn.style.top = (g.y / ROWS * 100).toFixed(2) + '%';
+      p.lbl = el('span', { class: 'pin-l', 'aria-hidden': 'true' }, [el('span', { text: GT.regionName(g.code) }), p.count]);
+      p.stem = stems.appendChild(GT.svgEl('line', { x1: g.x.toFixed(2), y1: g.y.toFixed(2), x2: g.x.toFixed(2), y2: g.y.toFixed(2) }));
+      hook(p.btn, p);
+      hook(p.lbl, p);
       p.btn.addEventListener('focus', function () { if (p.btn.matches(':focus-visible')) showTip(p); });
       p.btn.addEventListener('blur', function () { hideTip(p); });
-      stems.appendChild(p.stem);
-      stage.insertBefore(p.dot, tip);
       return p;
     }
 
     function build(servers) {
-      pins.forEach(function (p) { p.btn.remove(); p.dot.remove(); });
+      pins.forEach(function (p) { p.btn.remove(); p.lbl.remove(); });
       stems.textContent = '';
       tipPin = null;
       tip.hidden = true;
       groups = groupsOf(servers);
       pins = groups.map(buildPin);
+      kind.bind(groups).forEach(function (mark, i) {
+        pins[i].mark = mark;
+        if (mark) hook(mark, pins[i]);
+      });
+      pins.forEach(function (p) { stage.insertBefore(p.lbl, tip); });
       pins.forEach(function (p) { stage.insertBefore(p.btn, tip); });
-      kind.bind(groups);
     }
 
     function paint() {
-      kind.paint(groups);
       pins.forEach(function (p) {
         var g = p.g;
         var off = g.hosts.length - g.on;
-        var dim = g.dim ? ' dim' : '';
-        GT.setAttr(p.dot, 'class', 'pin-a ' + g.tone + dim);
-        GT.setAttr(p.btn, 'class', 'pin' + dim);
-        GT.setAttr(p.stem, 'class', dim.trim());
+        var flags = (g.dim ? ' dim' : '') + (g.code === picked ? ' sel' : '') + (g.code === lit ? ' hl' : '');
+        var lost = !p.box || p.box.lost ? ' lost' : '';
+        if (p.mark) GT.setAttr(p.mark, 'class', 'ct ' + g.state + flags);
+        GT.setAttr(p.btn, 'class', 'pin-a ' + g.state + (p.mark ? '' : ' solo') + flags);
+        GT.setAttr(p.lbl, 'class', 'pin-l ' + g.state + flags + lost);
+        GT.setAttr(p.stem, 'class', (flags + lost).trim());
         GT.setAttr(p.btn, 'aria-pressed', g.code === picked ? 'true' : 'false');
         GT.setAttr(p.btn, 'aria-label', GT.regionName(g.code) + '，' + g.hosts.length + ' 台' + (off ? '，' + off + ' 台離線' : ''));
       });
@@ -237,16 +307,13 @@
       groups.forEach(function (g) {
         g.on = g.hosts.filter(function (s) { return GT.isOnline(s, now); }).length;
         g.state = g.on === g.hosts.length ? 'ok' : g.on ? 'part' : 'off';
-        g.tone = g.state;
-        g.note = '';
         g.dim = !!active && !active[g.code];
       });
       pins.forEach(function (p) {
-        var text = p.g.hosts.length > 1 ? String(p.g.hosts.length) : '';
+        var text = String(p.g.hosts.length);
         if (p.count.textContent !== text) { p.count.textContent = text; resized = true; }
       });
-      paint();
-      if (resized || !pins.every(function (p) { return p.box; })) layout();
+      if (resized || !pins.every(function (p) { return p.box; })) layout(); else paint();
       if (tipPin) { fillTip(now); placeTip(); }
     }
 
@@ -257,6 +324,13 @@
       update(Date.now());
     }
 
-    return { el: box, build: build, update: update, focus: focus, destroy: function () { if (watcher) watcher.disconnect(); } };
+    // Outlines one country while something else on the page points at it (null clears).
+    function mark(code) {
+      if (lit === code) return;
+      lit = code;
+      paint();
+    }
+
+    return { el: box, build: build, update: update, focus: focus, mark: mark, destroy: function () { if (watcher) watcher.disconnect(); } };
   };
 })(window);

@@ -1,14 +1,17 @@
-/* SVG line chart (multi-series, gaps on null, hover tooltip, legend with latest value) and the latency quality strip. */
+/* SVG line chart (multi-series, gaps on null, hover tooltip, legend with latest value), the latency sample strip and the latency sparkline. */
 (function (w) {
   'use strict';
 
   var GT = w.GT;
   var HEIGHT = 176;
   var M = { l: 46, r: 10, t: 8, b: 20 };
-  var CHAR_W = 6.2; // approximate glyph width of the 11px axis font
+  var CHAR_W = 6.3; // glyph width of the 10.5px monospace axis font
 
   var STEPS = [1, 2, 2.5, 4, 5, 10];
   var BIN_STEPS = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024];
+  var SPARK_H = 14;
+  var SPARK_FLOOR = 0.45; // smallest vertical span of a sparkline, as a share of the route's own latency
+  var SPARK_MIN_MS = 12;
 
   // Top of the y-axis as four equal round steps, so every gridline lands on a readable label.
   // Byte scales step in powers of two within their unit (64 / 128 / 192 / 256 KB).
@@ -68,6 +71,8 @@
 
     function buildLegend() {
       legend.textContent = '';
+      // A lone series is drawn in the neutral ink; hues are kept for telling several apart.
+      box.classList.toggle('solo', opts.series.length === 1);
       opts.series.forEach(function (s, i) {
         var last = s.points.length ? s.points[s.points.length - 1] : null;
         var text;
@@ -235,8 +240,8 @@
     draw();
   };
 
-  // Latency strip over the window: one cell per sample, newest on the right, coloured by latency grade. A sample
-  // taken while the route was dropping packets gets a tick under its cell.
+  // Latency strip over the window: one slot per sample, newest on the right, tinted by latency grade. A sample
+  // taken while the route was dropping packets takes the loss colour instead.
   GT.strip = function (cells) {
     var box = GT.el('div', { class: 'strip' });
     var list = [];
@@ -255,16 +260,14 @@
         if (pv.state === 'off') { next.push(['', '']); continue; }
         var d = new Date(GT.normTs(p.ts));
         var loss = GT.lossText(pv, lv);
-        var lost = GT.lossLevel(lv);
         next.push([
-          GT.latLevel(pv) + (lost ? ' l' + lost : ''),
+          GT.latLevel(pv) + (GT.lossLevel(lv) && pv.state === 'ok' ? ' ls' : ''),
           GT.pad(d.getHours()) + ':' + GT.pad(d.getMinutes()) + ' · ' + GT.probeText(pv, ' ms') + (loss ? ' · ' + loss : '')
         ]);
       }
       var s = next.join(';');
       if (s === sig) return;
       sig = s;
-      box.hidden = !next.some(function (n) { return n[0]; });
       next.forEach(function (n, idx) {
         if (list[idx].className !== n[0]) list[idx].className = n[0];
         if (n[1]) list[idx].setAttribute('title', n[1]); else list[idx].removeAttribute('title');
@@ -272,5 +275,53 @@
     }
 
     return { el: box, set: set };
+  };
+
+  // Latency sparkline over the window. The scale has a floor so a steady route reads as flat and only real
+  // excursions move the line. A timeout breaks the line and leaves a tick at the baseline, a lossy sample a
+  // shorter one.
+  GT.spark = function () {
+    var svg = GT.svgEl('svg', { class: 'spark', viewBox: '0 0 100 ' + SPARK_H, preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+    var line = svg.appendChild(GT.svgEl('path', { class: 'sp-l' }));
+    var miss = svg.appendChild(GT.svgEl('path', { class: 'sp-to' }));
+    var lost = svg.appendChild(GT.svgEl('path', { class: 'sp-ls' }));
+    var sig = '';
+
+    function set(pingWin, lossWin, key) {
+      var pings = Array.isArray(pingWin) ? pingWin : [];
+      var losses = Array.isArray(lossWin) ? lossWin : [];
+      var vals = pings.map(function (p) { var v = GT.probe(p[key]); return v.state === 'ok' ? v.value : v.state === 'timeout' ? null : undefined; });
+      var drops = losses.map(function (l) { var v = GT.probe(l[key]); return v.state === 'ok' && v.value > 0; });
+      var s = vals.join(',') + '|' + drops.join(',');
+      if (s === sig) return;
+      sig = s;
+      var nums = vals.filter(function (v) { return typeof v === 'number'; });
+      var lo = Math.min.apply(null, nums);
+      var hi = Math.max.apply(null, nums);
+      var mid = (lo + hi) / 2;
+      var span = Math.max(hi - lo, mid * SPARK_FLOOR, SPARK_MIN_MS);
+      var n = vals.length;
+      var X = function (i) { return (n > 1 ? i / (n - 1) * 100 : 50).toFixed(1); };
+      var d = '', dm = '', dl = '', pen = false;
+      vals.forEach(function (v, i) {
+        if (typeof v !== 'number') {
+          pen = false;
+          if (v === null) dm += 'M' + X(i) + ' ' + (SPARK_H - 5) + 'V' + SPARK_H;
+          return;
+        }
+        d += (pen ? 'L' : 'M') + X(i) + ' ' + (1.5 + (1 - (v - (mid - span / 2)) / span) * (SPARK_H - 3)).toFixed(1);
+        pen = true;
+      });
+      // The two windows are sampled together but may differ in length, so they are lined up from the newest end.
+      drops.forEach(function (on, i) {
+        var at = i + n - drops.length;
+        if (on && at >= 0) dl += 'M' + X(at) + ' ' + (SPARK_H - 3) + 'V' + SPARK_H;
+      });
+      line.setAttribute('d', d);
+      miss.setAttribute('d', dm);
+      lost.setAttribute('d', dl);
+    }
+
+    return { el: svg, set: set };
   };
 })(window);

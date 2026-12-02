@@ -31,7 +31,7 @@
     modeButtons.forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-m') === m ? 'true' : 'false'); });
   }
   function modeControl() {
-    var box = el('div', { class: 'seg', role: 'group', 'aria-label': '外觀' });
+    var box = el('div', { class: 'seg quiet', role: 'group', 'aria-label': '外觀' });
     MODES.forEach(function (m) {
       var b = el('button', { type: 'button', 'data-m': m[0], text: m[1] });
       b.addEventListener('click', function () { GT.ls.set(GT.STORE.theme, m[0]); applyMode(); });
@@ -51,7 +51,7 @@
   }
 
   // The admin's background image arrives as an injected rule on body (desktop) or body::after (mobile).
-  // Panels stay solid without one and turn into frosted glass only when there is something behind them.
+  // The sheet stays solid without one and lets the image through only when there is something behind it.
   function detectWallpaper() {
     var has = [null, '::after'].some(function (pseudo) {
       var v = w.getComputedStyle(document.body, pseudo).backgroundImage;
@@ -60,28 +60,37 @@
     document.documentElement.classList.toggle('wall', has);
   }
 
+  function mark() {
+    var svg = GT.svgEl('svg', { class: 'mark', viewBox: '0 0 16 16', 'aria-hidden': 'true' });
+    svg.appendChild(GT.svgEl('circle', { cx: 8, cy: 8, r: 6.5 }));
+    svg.appendChild(GT.svgEl('path', { d: 'M8 0v3M8 13v3M0 8h3M13 8h3' }));
+    svg.appendChild(GT.svgEl('rect', { class: 'dot', x: 6.5, y: 6.5, width: 3, height: 3 }));
+    return svg;
+  }
+
   function buildShell(cfg) {
     var app = document.getElementById('app');
     var title = cfg.site_title || document.title || 'CF Server Monitor';
     var powered = el('a', { href: 'https://github.com/huilang-me/CF-Server-Monitor/', target: '_blank', rel: 'noopener noreferrer', text: 'Powered by CF Server Monitor' });
     if (cfg.version) powered.setAttribute('title', 'v' + cfg.version);
-    headBox = el('header', { class: 'ph', hidden: true });
+    headBox = el('header', { class: 'ph row', hidden: true });
     bodyBox = el('div', { class: 'view' });
-    liveEl = el('span', { class: 'live' });
-    banner = el('div', { class: 'note banner', hidden: true });
+    liveEl = el('span', { class: 'live', hidden: true }, [el('i'), el('span')]);
+    banner = el('div', { class: 'note banner row', hidden: true });
     app.textContent = '';
-    app.className = 'app';
-    app.appendChild(el('header', { class: 'top' }, [el('div', { class: 'wrap' }, [
-      el('a', { class: 'brand', href: '#/', text: title }),
+    app.className = 'frame';
+    app.appendChild(el('header', { class: 'top row' }, [
+      el('a', { class: 'brand', href: '#/' }, [mark(), el('span', { text: title })]),
       el('div', { class: 'top-r' }, [liveEl, modeControl(), el('a', { class: 'link', href: GT.ADMIN_URL, text: '管理後台' })])
-    ])]));
-    app.appendChild(el('main', { class: 'wrap page' }, [banner, headBox, bodyBox]));
-    app.appendChild(el('footer', { class: 'wrap foot' }, [powered, modeControl()]));
+    ]));
+    app.appendChild(el('main', { class: 'page' }, [banner, headBox, bodyBox]));
+    app.appendChild(el('footer', { class: 'foot' }, [powered, modeControl()]));
     applyMode();
   }
 
   function setLive(text) {
-    GT.setText(liveEl, text);
+    GT.setText(liveEl.lastChild, text);
+    liveEl.hidden = !text;
     liveEl.className = 'live ' + (LIVE_LEVEL[text] || '');
   }
 
@@ -119,7 +128,7 @@
     var app = document.getElementById('app');
     app.textContent = '';
     app.className = '';
-    app.appendChild(el('div', { class: 'gate panel' }, [el('p', { text: message }), child]));
+    app.appendChild(el('div', { class: 'gate' }, [el('p', { text: message }), child]));
   }
 
   function fatal(err) {
