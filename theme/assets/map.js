@@ -174,6 +174,7 @@
     var tipPin = null;
     var watcher = w.ResizeObserver ? new w.ResizeObserver(function () { layout(); }) : null;
     svg.appendChild(stems);
+    var fx = GT.fx.mapLayer(stage, svg, legend);
     if (watcher) watcher.observe(stage);
 
     // Graticule every 30 degrees, labelled along the left and bottom edges.
@@ -315,6 +316,7 @@
       });
       if (resized || !pins.every(function (p) { return p.box; })) layout(); else paint();
       if (tipPin) { fillTip(now); placeTip(); }
+      if (fx) fx.set(groups, now);
     }
 
     // Dims every country outside `codes` (null lights them all) and marks the one the list is filtered to.
@@ -331,6 +333,6 @@
       paint();
     }
 
-    return { el: box, build: build, update: update, focus: focus, mark: mark, destroy: function () { if (watcher) watcher.disconnect(); } };
+    return { el: box, build: build, update: update, focus: focus, mark: mark, destroy: function () { if (watcher) watcher.disconnect(); if (fx) fx.destroy(); } };
   };
 })(window);

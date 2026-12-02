@@ -61,6 +61,8 @@
     GT.setText(t.unit, unit);
   }
 
+  function seam() { return el('div', { class: 'seam row' }); }
+
   function block(title) {
     var b = { count: el('span', { class: 'bc' }), body: el('div') };
     b.el = el('div', { class: 'blk' }, [el('div', { class: 'bh' }, [el('span', { class: 'k', text: title }), b.count]), b.body]);
@@ -266,7 +268,7 @@
       viewSeg.appendChild(b);
     });
     clear.addEventListener('click', function () { group = null; country = null; refilter(); });
-    [summary, hero, landsRow, matrix.el, note, listHead, el('div', { class: 'row' }, [listBox])].forEach(function (n) { body.appendChild(n); });
+    [summary, hero, landsRow, seam(), matrix.el, note, seam(), listHead, el('div', { class: 'row' }, [listBox])].forEach(function (n) { body.appendChild(n); });
 
     // The table needs room for its columns, so small screens always get cards.
     function viewMode() {

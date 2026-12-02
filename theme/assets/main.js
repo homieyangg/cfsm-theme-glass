@@ -29,6 +29,7 @@
     var dark = m === 'dark' || (m === 'auto' && mq && mq.matches);
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     modeButtons.forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-m') === m ? 'true' : 'false'); });
+    GT.fx.sync();
   }
   function modeControl() {
     var box = el('div', { class: 'seg quiet', role: 'group', 'aria-label': '外觀' });
@@ -45,19 +46,24 @@
   function applyThemeOptions(o) {
     o = o && typeof o === 'object' && !Array.isArray(o) ? o : {};
     var blur = Number(o.blur);
-    if (isFinite(blur) && blur >= 0 && blur <= 60) document.documentElement.style.setProperty('--blur', blur + 'px');
+    if (isFinite(blur) && blur > 0 && blur <= 60) {
+      document.documentElement.style.setProperty('--blur', blur + 'px');
+      document.documentElement.classList.add('blur');
+    }
     var map = String(o.map || '').toLowerCase();
     GT.mapKind = GT.mapKinds[map] ? map : 'a';
+    return String(o.backdrop || '').toLowerCase();
   }
 
-  // The admin's background image arrives as an injected rule on body (desktop) or body::after (mobile).
-  // The sheet stays solid without one and lets the image through only when there is something behind it.
+  // The admin's background image arrives as an injected rule on body (desktop) or body::after (mobile). With one
+  // set the theme's own artwork stays out, and outside the dark backdrop the whole sheet turns translucent over it.
   function detectWallpaper() {
     var has = [null, '::after'].some(function (pseudo) {
       var v = w.getComputedStyle(document.body, pseudo).backgroundImage;
       return !!v && v !== 'none';
     });
     document.documentElement.classList.toggle('wall', has);
+    return has;
   }
 
   function mark() {
@@ -150,8 +156,7 @@
     }
     // Remembered so init.js can paint the site's default on the next visit without waiting for /api/config.
     GT.ls.set(GT.STORE.siteTheme, siteDefault());
-    applyThemeOptions(cfg.theme_options);
-    detectWallpaper();
+    GT.fx.init(applyThemeOptions(cfg.theme_options), detectWallpaper());
     buildShell(cfg);
     bodyBox.appendChild(el('div', { class: 'loading', text: '載入中…' }));
     GT.store.on(function (type, a, b) {
