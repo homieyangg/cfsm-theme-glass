@@ -235,8 +235,8 @@
     draw();
   };
 
-  // Quality strip over the latency window: one cell per sample, newest on the right. A cell only changes colour
-  // for trouble: a probe that timed out, or a sample taken while the route was dropping packets.
+  // Latency strip over the window: one cell per sample, newest on the right, coloured by latency grade. A sample
+  // taken while the route was dropping packets gets a tick under its cell.
   GT.strip = function (cells) {
     var box = GT.el('div', { class: 'strip' });
     var list = [];
@@ -255,8 +255,9 @@
         if (pv.state === 'off') { next.push(['', '']); continue; }
         var d = new Date(GT.normTs(p.ts));
         var loss = GT.lossText(pv, lv);
+        var lost = GT.lossLevel(lv);
         next.push([
-          pv.state === 'timeout' ? 'bad' : GT.lossLevel(lv) || 'ok',
+          GT.latLevel(pv) + (lost ? ' l' + lost : ''),
           GT.pad(d.getHours()) + ':' + GT.pad(d.getMinutes()) + ' · ' + GT.probeText(pv, ' ms') + (loss ? ' · ' + loss : '')
         ]);
       }

@@ -44,7 +44,10 @@
     return n;
   };
 
-  // Set textContent only when it changed, to avoid needless layout work on frequent updates.
+  // Attributes and text are only written when they changed, to avoid needless layout work on frequent updates.
+  GT.setAttr = function (node, name, value) {
+    if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  };
   GT.setText = function (node, text) {
     if (node && node.textContent !== text) node.textContent = text;
   };
@@ -202,7 +205,23 @@
     if (loss.state === 'off' || (loss.state === 'timeout' && ping.state === 'timeout')) return '';
     return '遺失 ' + GT.probeText(loss, '%');
   };
-  // Latency itself is never flagged: far regions are slow by nature. Only timeouts and packet loss are.
+  // Four latency grades, measured from probes in the fleet's home region; a timeout is a grade of its own.
+  GT.LAT_STEPS = [80, 150, 250];
+  GT.latLevel = function (p) {
+    if (p.state === 'timeout') return 'to';
+    if (p.state !== 'ok') return '';
+    for (var i = 0; i < GT.LAT_STEPS.length; i++) if (p.value <= GT.LAT_STEPS[i]) return 'q' + (i + 1);
+    return 'q4';
+  };
+  GT.latKeys = function () {
+    var last = GT.LAT_STEPS[GT.LAT_STEPS.length - 1];
+    return GT.LAT_STEPS.map(function (ms, i) { return ['q' + (i + 1), '≤' + ms]; }).concat([['q4', '>' + last + ' ms'], ['to', '逾時']]);
+  };
+  // Fills a legend with one swatch and caption per tone.
+  GT.keys = function (box, items) {
+    items.forEach(function (it) { box.appendChild(GT.el('span', { class: it[0] }, [GT.el('i'), GT.el('span', { text: it[1] })])); });
+    return box;
+  };
   GT.lossLevel = function (p) {
     if (p.state === 'timeout') return 'bad';
     return p.state === 'ok' && p.value >= 5 ? 'bad' : p.state === 'ok' && p.value > 0 ? 'warn' : '';
@@ -273,6 +292,20 @@
       }
     }
     return '/os-icons/os-unknown.svg';
+  };
+  GT.regionOf = function (s) {
+    var c = String(s.region || '').toUpperCase();
+    return /^[A-Z]{2}$/.test(c) && c !== 'XX' ? c : '';
+  };
+  // Country names come from the browser's own locale data, so there is no name table to ship.
+  var regionNames = null;
+  GT.regionName = function (code) {
+    if (regionNames === null) {
+      try { regionNames = new Intl.DisplayNames(['zh-Hant-TW'], { type: 'region', style: 'short' }); } catch (e) { regionNames = false; }
+    }
+    var name = '';
+    try { name = regionNames ? regionNames.of(code) : ''; } catch (e) { /* not a region code */ }
+    return name || code;
   };
   GT.flagUrl = function (region) {
     var c = String(region || '').toLowerCase();

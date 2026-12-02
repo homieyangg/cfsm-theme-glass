@@ -46,6 +46,8 @@
     o = o && typeof o === 'object' && !Array.isArray(o) ? o : {};
     var blur = Number(o.blur);
     if (isFinite(blur) && blur >= 0 && blur <= 60) document.documentElement.style.setProperty('--blur', blur + 'px');
+    var map = String(o.map || '').toLowerCase();
+    GT.mapKind = GT.mapKinds[map] ? map : 'a';
   }
 
   // The admin's background image arrives as an injected rule on body (desktop) or body::after (mobile).

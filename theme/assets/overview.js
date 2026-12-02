@@ -1,4 +1,4 @@
-/* Home: fleet tiles and a dot map on top, group tabs, then one dense card (or table row) per host. */
+/* Home: fleet tiles and a world map on top, group and country filters, then one dense card (or table row) per host. */
 (function (w) {
   'use strict';
 
@@ -6,8 +6,10 @@
   var el = GT.el;
   var STRIP_CELLS = 20;
   var NARROW = w.matchMedia ? w.matchMedia('(max-width: 880px)') : null;
-  // Chosen group tab (null = all); kept at module level so it survives a round trip to a host page.
+  // Chosen group tab and country (null = all), one at a time; kept at module level so they survive a round trip
+  // to a host page.
   var group = null;
+  var country = null;
 
   function refsOf(root) {
     var r = {};
@@ -107,7 +109,7 @@
       var l = GT.probe(s['loss_' + r.node.key]);
       var level = GT.lossLevel(l);
       GT.setText(r.val, GT.probeText(p, ' ms'));
-      setClass(r.val, p.state === 'timeout' ? 'bad' : '');
+      setClass(r.val, GT.latLevel(p));
       // Loss is only spelled out when there is some; a clean route shows just its latency.
       GT.setText(r.loss, level ? GT.lossText(p, l) : '');
       setClass(r.loss, 'll ' + level);
@@ -176,7 +178,7 @@
       var l = GT.probe(s['loss_' + c.node.key]);
       var level = GT.lossLevel(l);
       GT.setText(c.val, nodeHas(s, c.node) ? GT.probeText(p, ' ms') : '–');
-      setClass(c.val, p.state === 'timeout' ? 'bad' : p.state === 'off' ? 'none' : '');
+      setClass(c.val, p.state === 'off' ? 'none' : GT.latLevel(p));
       GT.setText(c.loss, level ? GT.lossText(p, l) : '');
       setClass(c.loss, 'll ' + level);
     });
@@ -204,14 +206,15 @@
     var tableNodes = [];
     var t = { hosts: tile('主機'), up: tile('即時上傳'), down: tile('即時下載'), cpu: tile('CPU'), ram: tile('記憶體'), disk: tile('磁碟') };
     var hostSub = { ok: el('span'), off: el('span', { class: 'bad' }), att: el('span', { class: 'warn' }) };
-    var map = GT.worldMap();
+    var map = GT.worldMap(pick);
     var hero = el('div', { class: 'hero' }, [
       el('div', { class: 'tiles' }, [t.hosts.el, t.up.el, t.down.el, t.cpu.el, t.ram.el, t.disk.el]), map.el
     ]);
     var note = el('div', { class: 'note', hidden: true, text: '部分站台載入失敗，僅顯示可用的主機。' });
     var tabs = el('div', { class: 'seg scroll', role: 'group', 'aria-label': '群組' });
+    var lands = el('div', { class: 'seg multi', role: 'group', 'aria-label': '國家或地區' });
     var viewSeg = el('div', { class: 'seg view', role: 'group', 'aria-label': '檢視方式' });
-    var tools = el('div', { class: 'tools' }, [tabs, viewSeg]);
+    var tools = el('div', { class: 'tools' }, [tabs, viewSeg, lands]);
     var listBox = el('div');
 
     t.hosts.sub.className = 'tile-d sep';
@@ -241,16 +244,74 @@
       return seen.sort(function (a, b) { return (a === '') - (b === ''); });
     }
 
-    function buildTabs() {
+    // Countries with hosts, the busiest first.
+    function landsOf() {
+      var by = {};
+      var list = [];
+      st.servers.forEach(function (s) {
+        var code = GT.regionOf(s);
+        if (!code) return;
+        if (!by[code]) list.push(by[code] = { code: code, n: 0 });
+        by[code].n++;
+      });
+      return list.sort(function (a, b) { return b.n - a.n; });
+    }
+
+    // The country in the address (#/?cc=jp), so a filtered view can be linked to and survives the back button.
+    function hashCountry() {
+      var m = /^#\/\?(.*)$/.exec(w.location.hash || '');
+      var cc = m ? new URLSearchParams(m[1]).get('cc') : null;
+      return cc ? cc.toUpperCase() : null;
+    }
+    function syncHash() {
+      if (hashCountry() === country || !w.history.replaceState) return;
+      w.history.replaceState(null, '', w.location.pathname + w.location.search + '#/' + (country ? '?cc=' + country.toLowerCase() : ''));
+    }
+
+    // Groups and countries act as one choice: picking either clears the other, and 全部 clears both.
+    function buildFilters() {
       var groups = groupsOf();
+      var list = landsOf();
       if (group !== null && groups.indexOf(group) === -1) group = null;
+      if (country !== null && !list.some(function (c) { return c.code === country; })) country = null;
       tabs.textContent = '';
-      tabs.hidden = groups.length < 2;
-      [null].concat(groups).forEach(function (g) {
-        var b = el('button', { type: 'button', text: g === null ? '全部' : g || '未分組', 'aria-pressed': g === group ? 'true' : 'false' });
-        b.addEventListener('click', function () { group = g; buildTabs(); buildList(); });
+      tabs.hidden = groups.length < 2 && list.length < 2;
+      [null].concat(groups.length < 2 ? [] : groups).forEach(function (g) {
+        var b = el('button', { type: 'button', text: g === null ? '全部' : g || '未分組' });
+        b._v = g;
+        b.addEventListener('click', function () { group = g; country = null; refilter(); });
         tabs.appendChild(b);
       });
+      lands.textContent = '';
+      lands.hidden = list.length < 2;
+      list.forEach(function (c) {
+        var name = GT.regionName(c.code);
+        var b = el('button', { type: 'button', 'aria-label': name + '，' + c.n + ' 台' }, [
+          el('img', { class: 'flag', src: GT.flagUrl(c.code), alt: '' }), el('span', { text: name }), el('i', { text: String(c.n) })
+        ]);
+        b._v = c.code;
+        b.addEventListener('click', function () { pick(c.code); });
+        lands.appendChild(b);
+      });
+    }
+
+    // Picking the country that is already chosen goes back to every host.
+    function pick(code) {
+      country = country === code ? null : code;
+      if (country !== null) group = null;
+      refilter();
+    }
+
+    // The buttons stay in place and only change state, so keyboard focus survives a pick.
+    function refilter() {
+      Array.prototype.forEach.call(tabs.children, function (b) {
+        b.setAttribute('aria-pressed', country === null && b._v === group ? 'true' : 'false');
+      });
+      Array.prototype.forEach.call(lands.children, function (b) {
+        b.setAttribute('aria-pressed', b._v === country ? 'true' : 'false');
+      });
+      buildList();
+      syncHash();
     }
 
     function renderTiles(now) {
@@ -289,7 +350,10 @@
         b.setAttribute('aria-pressed', b.getAttribute('data-m') === mode ? 'true' : 'false');
       });
       items = {};
-      shown = st.servers.filter(function (s) { return group === null || String(s.server_group || '').trim() === group; });
+      shown = st.servers.filter(function (s) {
+        return country !== null ? GT.regionOf(s) === country : group === null || String(s.server_group || '').trim() === group;
+      });
+      focusMap();
       listBox.textContent = '';
       listBox._mode = mode;
       if (!st.servers.length) {
@@ -319,14 +383,25 @@
       listBox.appendChild(inner);
     }
 
+    // The map dims whatever the list is not showing.
+    function focusMap() {
+      var codes = null;
+      if (country !== null || group !== null) {
+        codes = {};
+        shown.forEach(function (s) { codes[GT.regionOf(s)] = true; });
+      }
+      map.focus(codes, country);
+    }
+
     function build() {
+      var linked = hashCountry();
+      if (linked) { country = linked; group = null; }
       note.hidden = !st.partial;
       hero.hidden = tools.hidden = !st.servers.length;
       map.build(st.servers);
-      buildTabs();
-      buildList();
+      buildFilters();
+      refilter();
       renderTiles(Date.now());
-      map.update(Date.now());
     }
 
     function update(changed, now) {

@@ -1,32 +1,23 @@
-/* Dot-grid world map with one pin per region. Land comes from a packed bitmask (Natural Earth 110m land, public
-   domain, sampled on a 3-degree grid), so there is no map file to fetch and the dots stay crisp at any size. */
+/* World map on the home page: one flag per country that has hosts, each a button that filters the list below.
+   The land, and what the colours stand for, come from the variant registered in GT.mapKinds. */
 (function (w) {
   'use strict';
 
   var GT = w.GT;
   var el = GT.el;
+  // Equirectangular grid shared with the variants: 3 degrees of longitude per column.
   var COLS = 120;
   var ROWS = 49;
   var LAT_TOP = 76;
   var LAT_STEP = 2.598;
-  var MAX_NAMES = 3;
-  var BAND = 4; // blank rows kept above and below the dots while labels are compact, which go over and under flags
-  var LABEL_FLIP_AT = 60; // pins east of this percentage prefer their label on the left
-  // Pixel geometry of a pin: the flag's box, and how far a label sits from the flag's centre.
-  var FLAG_W = 18;
-  var FLAG_H = 14;
-  var LABEL_GAP = 14;
-  var LABEL_RISE = 10;
-  var STACK_GAP = 10;
-  var CLEARANCE = 2;
-  var SEARCH_BUDGET = 4000;
-  var MASK = 'AAACD4B/+AAAAQB/gAAAAAA/q+A/8AAAAhf//jwAA/333bg/8AA+ALf////24////44/gAB/3/f/////A////zwcBgHv////////B///+DAMAAPf///////8A4P/8DoAAAPP//////JAAAD//j4AAC' +
-    'Gf/////8DAAAB//7+AAFH//////+CAAAB///+AAD////////AAAAAf//zAAB////////AAAAAf//8AAA/9d////8AAAAAf//gAAF34d////5AAAAAf//AAAHBb8////gAAAAAf/+AAAHAX8///4iAA' +
-    'AAAP/+AAAA8A////8mAAAAAH/8AAAH8A////8QAAAAAH/4AAAH/f////+AAAAAAB8IAAAP/+9///8AAAAAAA8AAAAf//+P//8AAAAAAAYIAAAf//fx//wAAAAAAAciAAAf//fg+eAAAAAAAAPgAAAf' +
-    '//vA8fCAAAAAAABwAAA///+AYHCAAAAAAAAQAAA///wAYDAAAAAAAAAB8AAf//+AQBAAAAAAAAAD+AAP//+AAEBAAAAAAAAD/gAEP/8AAIMAAAAAAAAD/gAAH/4AAGYAAAAAAAAH/wAAH/wAAG4AAA' +
-    'AAAAAH/+AAH/gAACKHAAAAAAAH//AAD/gAAAADgAAAAAAD//AAD/gAAAABAAAAAAAD//AAB/gAAAAAAAAAAAAB/+AAD/yAAAAZAAAAAAAB/+AAD/mAAAB9AAAAAAAAf+AAD/EAAAB/gAAAAAAAf8AA' +
-    'B/MAAAH/wAAAAAAAf4AAB/EAAAP/4AAAAAAA/wAAB+AAAAP/4AAAAAAA/gAAA+AAAAP/4AAAAAAA/gAAA8AAAAHv4AAAAAAA/AAAAgAAAAEDwAAAAAAA+AAAAAAAAAABwCAAAAAA4AAAAAAAAAAAAC' +
-    'AAAAABwAAAAAAAAAAAgEAAAAABwAAAAAAAAAAAAIAAAAABwAAAAAAAAAAAAAAAAAABgAAAAAAAAAAAAA';
+  var STEM = 7; // px between a flag and its anchor dot while nothing is in the way
+  var DOT = 4.5; // half the space kept clear around an anchor dot
+  var GAP = 4;
+  var NEAR = 30; // anchors closer than this many px count as one cluster
+  var TURNS = 16; // directions tried around an anchor
+  var RINGS = 16;
+  var RING_STEP = 5;
+  var TIP_HOSTS = 6;
   // One representative data-centre city per ISO country code, as "CC lat lon". The API only reports the country,
   // so every host in a country shares that city's pin (the United States resolves to Ashburn).
   var PLACES = 'US 39 -77.5|CA 43.7 -79.4|MX 19.4 -99.1|BR -23.5 -46.6|AR -34.6 -58.4|CL -33.4 -70.7|CO 4.7 -74.1|PE -12 -77|EC -0.2 -78.5|VE 10.5 -66.9|UY -34.9 -56.2|PY -25.3 -57.6|' +
@@ -49,181 +40,223 @@
     return places[code] || null;
   }
 
-  // Each land cell is a zero-length segment; the round line cap turns it into a dot.
-  function landPath() {
-    var bits = w.atob(MASK);
-    var d = '';
-    for (var i = 0; i < COLS * ROWS; i++) {
-      if (bits.charCodeAt(i >> 3) & (0x80 >> (i & 7))) d += 'M' + (i % COLS + 0.5) + ' ' + (Math.floor(i / COLS) + 0.5) + 'h.01';
+  GT.mapKinds = {};
+  GT.mapGrid = {
+    cols: COLS,
+    rows: ROWS,
+    // Grid position of a country's pin, or null for a code without a known city.
+    at: function (code) {
+      var p = place(code);
+      return p ? { x: (p[1] + 180) / 360 * COLS, y: (LAT_TOP - p[0]) / LAT_STEP } : null;
     }
-    return d;
+  };
+
+  function groupsOf(servers) {
+    var by = {};
+    var list = [];
+    servers.forEach(function (s) {
+      var code = GT.regionOf(s);
+      var at = code && GT.mapGrid.at(code);
+      if (!at) return;
+      if (!by[code]) list.push(by[code] = { code: code, x: at.x, y: at.y, hosts: [] });
+      by[code].hosts.push(s);
+    });
+    return list.sort(function (a, b) { return a.x - b.x; });
   }
 
-  function overlaps(a, b) {
-    return a.l < b.r + CLEARANCE && a.r > b.l - CLEARANCE && a.t < b.b + CLEARANCE && a.b > b.t - CLEARANCE;
+  function clamp(v, lo, hi) { return Math.min(Math.max(v, lo), hi); }
+
+  function free(a, x, y, seated, boxes, width, height) {
+    if (x < a.w / 2 || x > width - a.w / 2 || y < a.h / 2 || y > height - a.h / 2) return false;
+    return !boxes.some(function (b) { return Math.abs(b.ax - x) < a.w / 2 + DOT && Math.abs(b.ay - y) < a.h / 2 + DOT; }) &&
+      !seated.some(function (b) { return Math.abs(b.x - x) < (a.w + b.w) / 2 + GAP && Math.abs(b.y - y) < (a.h + b.h) / 2 + GAP; });
   }
 
-  GT.worldMap = function () {
-    var svg = GT.svgEl('svg', { 'aria-hidden': 'true' });
-    svg.appendChild(GT.svgEl('path', { d: landPath() }));
-    var box = el('div', { class: 'map' }, [svg]);
-    var pins = [];
-    var watcher = w.ResizeObserver ? new w.ResizeObserver(function () { layout(); }) : null;
-    if (watcher) watcher.observe(box);
-    frame(false);
+  // The side a flag would rather sit on: straight above a lone anchor, away from its neighbours in a cluster.
+  function aim(a, boxes) {
+    var ux = 0, uy = 0;
+    a.crowd = 0;
+    boxes.forEach(function (b) {
+      var dx = a.ax - b.ax, dy = a.ay - b.ay;
+      var d = Math.sqrt(dx * dx + dy * dy);
+      if (b === a || d >= NEAR) return;
+      a.crowd++;
+      ux += dx / (d || 1);
+      uy += dy / (d || 1);
+    });
+    a.turn = Math.abs(ux) + Math.abs(uy) < 0.01 ? -Math.PI / 2 : Math.atan2(uy, ux);
+  }
 
-    // Sets the drawing up for labels with names or compact ones; the viewBox gives the box its height.
-    function frame(compact) {
-      var band = compact ? BAND : 0;
-      var rows = ROWS + 2 * band;
-      box.classList.toggle('compact', compact);
-      svg.setAttribute('viewBox', '0 ' + -band + ' ' + COLS + ' ' + rows);
-      pins.forEach(function (p) { p.top = (band + p.row) / rows; p.el.style.top = (p.top * 100).toFixed(2) + '%'; });
-    }
-
-    // The places a label can go, most wanted first. With names it reads best beside the flag: on its own side with
-    // the name level with the flag, then with the last line level, then the same on the other side, and centred
-    // under or over the flag only when those are taken. A compact label is two short lines and goes centred first.
-    function spotsFor(p, x, y, bw, compact) {
-      var lw = p.label.offsetWidth;
-      var lh = p.label.offsetHeight;
-      var east = p.x > LABEL_FLIP_AT;
-      var spot = function (l, t, align) { return { l: Math.round(l), r: Math.round(l) + lw, t: Math.round(t), b: Math.round(t) + lh, align: align }; };
-      var beside = function (left, up) {
-        return spot(left ? x - LABEL_GAP - lw : x + LABEL_GAP, up ? y + LABEL_RISE - lh : y - LABEL_RISE, left ? ' l' : '');
-      };
-      // A centred label slides sideways rather than leave the map.
-      var cx = Math.max(0, Math.min(bw - lw, x - lw / 2));
-      var beside4 = [beside(east, false), beside(east, true), beside(!east, false), beside(!east, true)];
-      var centred = [spot(cx, y + STACK_GAP, ' c'), spot(cx, y - STACK_GAP - lh, ' c')];
-      return compact ? centred.concat(beside4) : beside4.concat(centred);
-    }
-
-    // Picks one spot per label so that none leaves the map or touches a flag or another label. Taking the first
-    // free spot in turn is not enough on a phone-width map, where one label can box in its neighbours, so this
-    // backtracks, within a budget that keeps a crowded map from stalling.
-    function arrange(compact) {
-      frame(compact);
-      var bw = box.clientWidth;
-      var bh = box.clientHeight;
-      var at = pins.map(function (p) { return { x: p.x / 100 * bw, y: p.top * bh }; });
-      var flags = at.map(function (c) {
-        return { l: c.x - FLAG_W / 2, r: c.x + FLAG_W / 2, t: c.y - FLAG_H / 2, b: c.y + FLAG_H / 2 };
-      });
-      var open = pins.map(function (p, i) {
-        return spotsFor(p, at[i].x, at[i].y, bw, compact).filter(function (r) {
-          return r.l >= 0 && r.r <= bw && r.t >= 0 && r.b <= bh && !flags.some(function (f) { return overlaps(r, f); });
-        });
-      });
-      // Pins near the left and right edges have the fewest usable spots, so the search settles them first.
-      var edge = function (i) { return Math.min(pins[i].x, 100 - pins[i].x); };
-      var order = pins.map(function (p, i) { return i; }).sort(function (a, b) { return edge(a) - edge(b); });
-      var picked = [];
-      var budget = SEARCH_BUDGET;
-      var clear = function (r) { return !picked.some(function (q) { return q && overlaps(r, q); }); };
-      var solve = function (n) {
-        if (n === order.length) return true;
-        var i = order[n];
-        return open[i].some(function (r) {
-          if (budget-- <= 0 || !clear(r)) return false;
-          picked[i] = r;
-          if (solve(n + 1)) return true;
-          picked[i] = null;
-          return false;
-        });
-      };
-      var all = solve(0);
-      // When not every label fits, they are handed out in the site's own host order and the other flags stay bare.
-      if (!all) {
-        picked = [];
-        open.forEach(function (spots, i) { picked[i] = spots.filter(clear)[0] || null; });
+  // Flags are seated one at a time, those in the thickest clusters first. Each takes the free spot nearest its
+  // anchor, trying its preferred side before swinging round to the others, and never covers a flag or any dot.
+  function spread(boxes, width, height) {
+    var seated = [];
+    boxes.forEach(function (a) { aim(a, boxes); });
+    boxes.slice().sort(function (a, b) { return b.crowd - a.crowd; }).forEach(function (a) {
+      var found = false;
+      for (var ring = 0; ring < RINGS && !found; ring++) {
+        for (var t = 0; t < TURNS && !found; t++) {
+          var angle = a.turn + (t % 2 ? 1 : -1) * Math.ceil(t / 2) * 2 * Math.PI / TURNS;
+          var ux = Math.cos(angle), uy = Math.sin(angle);
+          // Far enough that the flag's edge clears the dot by the stem, plus one step per ring.
+          var reach = Math.min(a.w / 2 / Math.abs(ux || 1e-6), a.h / 2 / Math.abs(uy || 1e-6)) + STEM + ring * RING_STEP;
+          a.x = a.ax + ux * reach;
+          a.y = a.ay + uy * reach;
+          found = free(a, a.x, a.y, seated, boxes, width, height);
+        }
       }
-      return { all: all, at: at, picked: picked };
-    }
+      a.x = clamp(a.x, a.w / 2, width - a.w / 2);
+      a.y = clamp(a.y, a.h / 2, height - a.h / 2);
+      seated.push(a);
+    });
+  }
 
-    // Labels carry the host names when every one of them fits that way, and only the speeds when not.
+  GT.worldMap = function (onPick) {
+    var svg = GT.svgEl('svg', { viewBox: '0 0 ' + COLS + ' ' + ROWS, 'aria-hidden': 'true' });
+    var stems = GT.svgEl('g', { class: 'stems' });
+    var tip = el('div', { class: 'tip', hidden: true });
+    var stage = el('div', { class: 'map-s', role: 'group', 'aria-label': '有主機的國家' }, [svg, tip]);
+    var legend = el('div', { class: 'map-k' });
+    var box = el('div', { class: 'panel map' }, [el('div', { class: 'map-h' }, [el('span', { text: '地區分布' }), legend]), stage]);
+    var kind = (GT.mapKinds[GT.mapKind] || GT.mapKinds[Object.keys(GT.mapKinds)[0]])(svg, legend);
+    var groups = [];
+    var pins = [];
+    var active = null;
+    var picked = null;
+    var tipPin = null;
+    var watcher = w.ResizeObserver ? new w.ResizeObserver(function () { layout(); }) : null;
+    svg.appendChild(stems);
+    if (watcher) watcher.observe(stage);
+
     function layout() {
-      if (!box.clientWidth) return;
-      // A bare pin's label is not rendered, so it comes back first to be measured.
-      pins.forEach(function (p) { p.el.classList.remove('bare'); });
-      var fit = arrange(false);
-      if (!fit.all) fit = arrange(true);
-      pins.forEach(function (p, i) {
-        var r = fit.picked[i];
-        p.el.className = 'pin' + (r ? r.align : ' bare');
-        if (!r) return;
-        p.label.style.left = (r.l - fit.at[i].x).toFixed(2) + 'px';
-        p.label.style.top = (r.t - fit.at[i].y).toFixed(2) + 'px';
+      var width = stage.clientWidth;
+      if (!width || !pins.length) return;
+      var k = width / COLS;
+      var boxes = pins.map(function (p) {
+        var bw = p.btn.offsetWidth, bh = p.btn.offsetHeight;
+        return { ax: p.g.x * k, ay: p.g.y * k, w: bw, h: bh, fw: p.flag.offsetWidth };
       });
-      pins.forEach(function (p) { p.size = sizeOf(p); });
+      spread(boxes, width, ROWS * k);
+      pins.forEach(function (p, i) {
+        var b = boxes[i];
+        p.box = b;
+        p.btn.style.left = b.x.toFixed(1) + 'px';
+        p.btn.style.top = b.y.toFixed(1) + 'px';
+        p.stem.setAttribute('x2', ((b.x - b.w / 2 + b.fw / 2) / k).toFixed(2));
+        p.stem.setAttribute('y2', (b.y / k).toFixed(2));
+      });
+      if (tipPin) placeTip();
     }
 
-    function sizeOf(p) { return p.label.offsetWidth + 'x' + p.label.offsetHeight; }
+    function tipRow(s, now) {
+      var on = GT.isOnline(s, now);
+      return el('div', { class: 'tip-r' + (on ? '' : ' out') }, [
+        el('span', { text: s.name || '-' }),
+        el('span', { class: on ? '' : 'bad', text: on ? '↑ ' + GT.fmtSpeed(s.net_out_speed) + '　↓ ' + GT.fmtSpeed(s.net_in_speed) : '離線' })
+      ]);
+    }
+
+    function fillTip(now) {
+      var g = tipPin.g;
+      var head = el('div', { class: 'tip-h sep' }, [el('span', {}, [el('b', { text: GT.regionName(g.code) })]), el('span', { text: g.hosts.length + ' 台' })]);
+      if (g.note) head.appendChild(el('span', {}, [el('b', { class: g.tone, text: g.note })]));
+      tip.textContent = '';
+      tip.appendChild(head);
+      g.hosts.slice(0, TIP_HOSTS).forEach(function (s) { tip.appendChild(tipRow(s, now)); });
+      if (g.hosts.length > TIP_HOSTS) tip.appendChild(el('div', { class: 'tip-m', text: '另 ' + (g.hosts.length - TIP_HOSTS) + ' 台' }));
+    }
+
+    // Above the flag when there is room, below the anchor when not, and never past the sides of the map.
+    function placeTip() {
+      var b = tipPin.box;
+      if (!b) return;
+      var tw = tip.offsetWidth, th = tip.offsetHeight;
+      var top = b.y - b.h / 2 - 8 - th;
+      if (top < -stage.offsetTop) top = Math.max(b.y + b.h / 2, b.ay + DOT) + 8;
+      tip.style.left = clamp(b.x - tw / 2, 0, Math.max(0, stage.clientWidth - tw)).toFixed(1) + 'px';
+      tip.style.top = top.toFixed(1) + 'px';
+    }
+
+    function showTip(p) {
+      tipPin = p;
+      fillTip(Date.now());
+      tip.hidden = false;
+      placeTip();
+    }
+    function hideTip(p) {
+      if (tipPin !== p) return;
+      tipPin = null;
+      tip.hidden = true;
+    }
+
+    function buildPin(g) {
+      var p = { g: g, flag: el('img', { class: 'flag', src: GT.flagUrl(g.code), alt: '' }), count: el('span', { class: 'pin-c' }) };
+      p.btn = el('button', { class: 'pin', type: 'button' }, [p.flag, kind.counts ? p.count : null]);
+      p.dot = el('i', { class: 'pin-a' });
+      p.dot.style.left = (g.x / COLS * 100).toFixed(2) + '%';
+      p.dot.style.top = (g.y / ROWS * 100).toFixed(2) + '%';
+      p.stem = GT.svgEl('line', { x1: g.x.toFixed(2), y1: g.y.toFixed(2), x2: g.x.toFixed(2), y2: g.y.toFixed(2) });
+      p.btn.addEventListener('click', function () { onPick(g.code); });
+      // A tap would leave the tooltip stuck open, so it is for pointers that hover and for keyboard focus.
+      p.btn.addEventListener('pointerenter', function (e) { if (e.pointerType !== 'touch') showTip(p); });
+      p.btn.addEventListener('pointerleave', function () { hideTip(p); });
+      p.btn.addEventListener('focus', function () { if (p.btn.matches(':focus-visible')) showTip(p); });
+      p.btn.addEventListener('blur', function () { hideTip(p); });
+      stems.appendChild(p.stem);
+      stage.insertBefore(p.dot, tip);
+      return p;
+    }
 
     function build(servers) {
-      pins.forEach(function (p) { p.el.remove(); });
-      pins = [];
-      var byRegion = {};
-      servers.forEach(function (s) {
-        var code = String(s.region || '').toUpperCase();
-        if (place(code)) (byRegion[code] = byRegion[code] || []).push(s);
+      pins.forEach(function (p) { p.btn.remove(); p.dot.remove(); });
+      stems.textContent = '';
+      tipPin = null;
+      tip.hidden = true;
+      groups = groupsOf(servers);
+      pins = groups.map(buildPin);
+      pins.forEach(function (p) { stage.insertBefore(p.btn, tip); });
+      kind.bind(groups);
+    }
+
+    function paint() {
+      kind.paint(groups);
+      pins.forEach(function (p) {
+        var g = p.g;
+        var off = g.hosts.length - g.on;
+        var dim = g.dim ? ' dim' : '';
+        GT.setAttr(p.dot, 'class', 'pin-a ' + g.tone + dim);
+        GT.setAttr(p.btn, 'class', 'pin' + dim);
+        GT.setAttr(p.stem, 'class', dim.trim());
+        GT.setAttr(p.btn, 'aria-pressed', g.code === picked ? 'true' : 'false');
+        GT.setAttr(p.btn, 'aria-label', GT.regionName(g.code) + '，' + g.hosts.length + ' 台' + (off ? '，' + off + ' 台離線' : ''));
       });
-      Object.keys(byRegion).forEach(function (code) {
-        var geo = place(code);
-        var list = byRegion[code];
-        var title = list.map(function (s) { return s.name || s.id; }).join('、');
-        var names = list.slice(0, MAX_NAMES).map(function (s) {
-          var n = { s: s, name: el('span'), off: el('span', { class: 'bad' }) };
-          n.a = el('a', { class: 'pin-n', href: '#/server/' + encodeURIComponent(s.id) }, [n.name, n.off]);
-          return n;
-        });
-        var p = {
-          list: list, names: names, size: '', up: el('span'), down: el('span'),
-          x: (geo[1] + 180) / 360 * 100, row: (LAT_TOP - geo[0]) / LAT_STEP
-        };
-        p.speed = el('span', { class: 'pin-s sp' }, [p.up, p.down]);
-        // A compact label has no names, so the pin itself has to say when nothing there is reporting.
-        p.out = el('span', { class: 'pin-s out bad', text: '離線', hidden: true });
-        p.label = el('div', { class: 'pin-l' }, names.map(function (n) { return n.a; }).concat([
-          list.length > MAX_NAMES ? el('span', { class: 'pin-s more', text: '另 ' + (list.length - MAX_NAMES) + ' 台' }) : null, p.speed, p.out
-        ]));
-        p.el = el('div', { class: 'pin' }, [
-          el('a', { class: 'pin-f', href: '#/server/' + encodeURIComponent(list[0].id), title: title, 'aria-label': title }, [
-            el('img', { class: 'flag', src: GT.flagUrl(code), alt: '' })
-          ]),
-          p.label
-        ]);
-        p.el.style.left = p.x.toFixed(2) + '%';
-        box.appendChild(p.el);
-        pins.push(p);
-      });
-      frame(false);
     }
 
     function update(now) {
-      pins.forEach(function (p) {
-        var up = 0, down = 0, online = 0;
-        p.list.forEach(function (s) {
-          if (!GT.isOnline(s, now)) return;
-          online++;
-          up += GT.num(s.net_out_speed);
-          down += GT.num(s.net_in_speed);
-        });
-        p.names.forEach(function (n) {
-          var on = GT.isOnline(n.s, now);
-          GT.setText(n.name, n.s.name || '-');
-          GT.setText(n.off, on ? '' : '離線');
-          n.a.classList.toggle('off', !on);
-        });
-        GT.setText(p.up, '↑ ' + GT.fmtSpeed(up));
-        GT.setText(p.down, '↓ ' + GT.fmtSpeed(down));
-        p.speed.hidden = !online;
-        p.out.hidden = online > 0;
+      var resized = false;
+      groups.forEach(function (g) {
+        g.on = g.hosts.filter(function (s) { return GT.isOnline(s, now); }).length;
+        g.state = g.on === g.hosts.length ? 'ok' : g.on ? 'part' : 'off';
+        g.tone = g.state;
+        g.note = '';
+        g.dim = !!active && !active[g.code];
       });
-      // A label that changed size may no longer fit where it is, so the spots are picked again.
-      if (pins.some(function (p) { return p.size !== sizeOf(p); })) layout();
+      pins.forEach(function (p) {
+        var text = p.g.hosts.length > 1 ? String(p.g.hosts.length) : '';
+        if (p.count.textContent !== text) { p.count.textContent = text; resized = true; }
+      });
+      paint();
+      if (resized || !pins.every(function (p) { return p.box; })) layout();
+      if (tipPin) { fillTip(now); placeTip(); }
     }
 
-    return { el: box, build: build, update: update, destroy: function () { if (watcher) watcher.disconnect(); } };
+    // Dims every country outside `codes` (null lights them all) and marks the one the list is filtered to.
+    function focus(codes, code) {
+      active = codes;
+      picked = code;
+      update(Date.now());
+    }
+
+    return { el: box, build: build, update: update, focus: focus, destroy: function () { if (watcher) watcher.disconnect(); } };
   };
 })(window);

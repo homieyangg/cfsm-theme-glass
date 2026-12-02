@@ -1,4 +1,4 @@
-/* Dashboard look after the Emerald theme: stat tiles and a dot map on top, then a grid of dense host cards.
+/* Dashboard look after the Emerald theme: stat tiles and a world map on top, then a grid of dense host cards.
    Surfaces are flat; panels become frosted glass only over an admin-set wallpaper (html.wall). */
 :root {
   --font: -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", "Noto Sans CJK TC", system-ui, sans-serif;
@@ -19,6 +19,9 @@ html[data-theme="dark"] {
   --hover: rgba(255, 255, 255, 0.03);
   --track: rgba(255, 255, 255, 0.08);
   --dot: rgba(255, 255, 255, 0.2);
+  --land: rgba(255, 255, 255, 0.09);
+  --q1: #2bc995; --q2: #3f95ee; --q3: #e3a72f; --q4: #e5484d;
+  --qt1: #34d399; --qt2: #6cb2f7; --qt3: #e8b647; --qt4: #ff7b72;
   --fill: #10b981;
   --warn: #f0a35e;
   --bad: #ff7b72;
@@ -42,6 +45,9 @@ html[data-theme="light"] {
   --hover: rgba(16, 24, 32, 0.03);
   --track: rgba(16, 24, 32, 0.08);
   --dot: rgba(16, 24, 32, 0.18);
+  --land: rgba(16, 24, 32, 0.1);
+  --q1: #12a877; --q2: #2f7fe0; --q3: #c98a04; --q4: #cf2f2f;
+  --qt1: #087f5b; --qt2: #1b6ed0; --qt3: #8f6200; --qt4: #c62828;
   --fill: #0e9f6e;
   --warn: #b45309;
   --bad: #c62828;
@@ -54,11 +60,11 @@ html[data-theme="light"] {
 
 /* Over a wallpaper the surface behind text is no longer a known colour, so secondary inks step up and every
    block that carries text gets its own frosted backing. */
-html.wall[data-theme="dark"] { --panel: rgba(13, 17, 23, 0.62); --halo: rgba(13, 17, 23, 0.78); --muted: #b4bdc9; --faint: #939daa; --line: rgba(255, 255, 255, 0.12); --track: rgba(255, 255, 255, 0.14); --dot: rgba(255, 255, 255, 0.3); }
-html.wall[data-theme="light"] { --panel: rgba(255, 255, 255, 0.68); --halo: rgba(255, 255, 255, 0.82); --muted: #4b545f; --faint: #69727d; --dot: rgba(16, 24, 32, 0.3); }
-html.wall :is(.panel, .top, .map, .ph, .foot, .seg) { -webkit-backdrop-filter: blur(var(--blur)) saturate(150%); backdrop-filter: blur(var(--blur)) saturate(150%); }
-html.wall :is(.top, .map, .ph, .foot, .seg) { background: var(--panel); }
-html.wall :is(.map, .ph, .foot) { border: 1px solid var(--line); border-radius: var(--r); }
+html.wall[data-theme="dark"] { --panel: rgba(13, 17, 23, 0.62); --muted: #b4bdc9; --faint: #939daa; --line: rgba(255, 255, 255, 0.12); --track: rgba(255, 255, 255, 0.14); --dot: rgba(255, 255, 255, 0.3); }
+html.wall[data-theme="light"] { --panel: rgba(255, 255, 255, 0.68); --muted: #4b545f; --faint: #69727d; --dot: rgba(16, 24, 32, 0.3); }
+html.wall :is(.panel, .top, .ph, .foot, .seg) { -webkit-backdrop-filter: blur(var(--blur)) saturate(150%); backdrop-filter: blur(var(--blur)) saturate(150%); }
+html.wall :is(.top, .ph, .foot, .seg) { background: var(--panel); }
+html.wall :is(.ph, .foot) { border: 1px solid var(--line); border-radius: var(--r); }
 html.wall :is(.ph, .foot) { padding: 12px 16px; }
 html.wall .page { padding-top: 16px; }
 html.wall .foot { width: calc(100% - 48px); max-width: 1248px; margin-bottom: 20px; }
@@ -85,6 +91,15 @@ i { font-style: normal; }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 6px; }
 .warn { color: var(--warn); }
 .bad { color: var(--bad); }
+/* Tones: the three host states of a country and the latency grades. Marks paint with --tone, figures take the ink. */
+.ok, .q1 { --tone: var(--q1); }
+.q2 { --tone: var(--q2); }
+.part, .q3 { --tone: var(--q3); }
+.off, .q4, .to { --tone: var(--q4); }
+b.q1 { color: var(--qt1); }
+b.q2 { color: var(--qt2); }
+b.q3 { color: var(--qt3); }
+b:is(.q4, .to) { color: var(--qt4); }
 .ul { text-decoration: underline; text-underline-offset: 3px; }
 .loading { padding: 80px 0; text-align: center; color: var(--muted); }
 /* Dot-separated inline list. Each item carries its dot in a left gutter pulled outside its own box, so an item
@@ -119,6 +134,11 @@ i { font-style: normal; }
 .seg button[aria-pressed="true"] { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: 0 0 0 0.5px var(--line), 0 1px 2px rgba(0, 0, 0, 0.1); }
 .seg.scroll { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .seg.scroll::-webkit-scrollbar { display: none; }
+.seg.multi { flex-wrap: wrap; }
+.seg.multi button { display: inline-flex; align-items: center; gap: 6px; padding-left: 8px; padding-right: 9px; }
+.seg.multi .flag { width: 16px; height: 12px; border-radius: 2px; }
+.seg.multi i { color: var(--faint); }
+.seg.multi [aria-pressed="true"] i { color: var(--muted); }
 .btn { flex: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 14px; background: var(--raised); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
 .btn:hover { border-color: var(--line-2); }
 
@@ -136,16 +156,17 @@ i { font-style: normal; }
 .bar.none { visibility: hidden; }
 
 .strip { flex: 1; min-width: 0; display: flex; gap: 2px; height: 6px; }
-.strip i { flex: 1; border-radius: 1.5px; background: var(--track); }
-.strip i.ok { background: var(--fill); }
-.strip i.warn { background: var(--warn-fill); }
-.strip i.bad { background: var(--bad-fill); }
+.strip i { position: relative; flex: 1; border-radius: 1.5px; background: var(--track); }
+.strip i[class^="q"] { background: var(--tone); }
+.strip .to { background: none; box-shadow: inset 0 0 0 1px var(--tone); }
+.strip :is(.lwarn, .lbad)::after { content: ""; position: absolute; left: 0; right: 0; top: calc(100% + 2px); height: 2px; border-radius: 1px; background: var(--q3); }
+.strip .lbad::after { background: var(--q4); }
 .ll { font-size: 12px; color: var(--faint); white-space: nowrap; }
 .ll.warn { color: var(--warn); }
 .ll.bad { color: var(--bad); }
 .ll:empty { display: none; }
 
-.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
+.hero { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
 .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 12px; }
 .tile { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 12px; }
 .tile-l { font-size: 12.5px; color: var(--muted); }
@@ -154,39 +175,52 @@ i { font-style: normal; }
 .tile-v .u { min-width: 0; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .tile-d { min-height: 18px; margin-top: 3px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.map { position: relative; align-self: center; width: 100%; }
-.map svg { display: block; width: 100%; height: auto; }
-.map path { fill: none; stroke: var(--dot); stroke-width: 0.5; stroke-linecap: round; }
-.pin { position: absolute; width: 0; height: 0; }
-.pin-f { position: absolute; left: -17px; top: -15px; padding: 8px; }
-.pin-f .flag { display: block; width: 18px; height: 14px; }
-/* A halo in the page colour keeps the text clear of the dots without cutting a block out of the map. */
-.pin-l { --h: var(--halo, var(--bg-primary)); position: absolute; z-index: 1; padding: 1px 6px; font-size: 12px; line-height: 1.5; white-space: nowrap; text-shadow: 0 0 2px var(--h), 0 0 2px var(--h), 0 0 2px var(--h), 0 0 4px var(--h), 0 0 4px var(--h), 0 0 6px var(--h); }
-.pin.l .pin-l { text-align: right; }
-.pin.c .pin-l { text-align: center; }
-.pin.bare .pin-l { display: none; }
-.pin-n { display: flex; max-width: 170px; font-weight: 600; }
-.pin.l .pin-n { justify-content: flex-end; }
-.pin.c .pin-n { justify-content: center; }
-.pin-n span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pin-n:hover { text-decoration: underline; text-underline-offset: 3px; }
-.pin-n.off span:first-child { font-weight: 400; color: var(--muted); }
-.pin-n .bad:not(:empty) { margin-left: 6px; font-weight: 400; }
-.pin-s { display: block; font-size: 11.5px; }
-.pin-s.more { color: var(--muted); }
-/* A floor on the width, so a changing figure seldom resizes the label and sends it looking for a new spot. */
-.pin-s.sp { min-width: 12.4em; }
-.pin-s.sp span + span { margin-left: 6px; }
-.pin-s.out { display: none; }
-.map.compact .pin-l { padding: 1px 4px; line-height: 1.4; }
-.map.compact :is(.pin-n, .pin-s.more) { display: none; }
-.map.compact .pin-s { font-size: 11px; }
-.map.compact .pin-s.sp { min-width: 6em; }
-.map.compact .pin-s.sp span { display: block; margin-left: 0; }
-.map.compact .pin-s.out { display: block; }
+.map { position: relative; display: flex; flex-direction: column; min-width: 0; padding: 12px 16px 14px; }
+.map-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; margin-bottom: 8px; font-size: 12.5px; color: var(--muted); }
+.map-k, .keys { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; font-weight: 400; color: var(--muted); }
+:is(.map-k, .keys) > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+:is(.map-k, .keys) i { width: 8px; height: 8px; border-radius: 2px; background: var(--tone); }
+:is(.map-k, .keys) .to i { background: none; box-shadow: inset 0 0 0 1px var(--tone); }
+.map-s { position: relative; margin: auto 0; }
+.map-s svg { display: block; width: 100%; height: auto; }
+:is(.land, .ct, .arc, .hub, .stems line) { vector-effect: non-scaling-stroke; }
+.land { fill: var(--land); stroke: var(--panel); stroke-width: 0.6px; stroke-linejoin: round; }
+.ct { fill: var(--tone); stroke: var(--panel); stroke-width: 0.6px; stroke-linejoin: round; }
+.dots { fill: none; stroke: var(--dot); stroke-width: 0.5; stroke-linecap: round; }
+.dots:is(.ok, .part, .off) { stroke: var(--tone); }
+.arc { fill: none; stroke: var(--tone); stroke-width: 1.6px; stroke-linecap: round; }
+.arc.to { stroke-dasharray: 2 4; }
+.arc.idle { stroke: var(--faint); stroke-width: 1px; stroke-dasharray: 1 4; }
+.hub { fill: none; stroke: var(--muted); stroke-width: 1.2px; }
+.stems line { stroke: var(--muted); stroke-width: 1px; }
+:is(.ct, .dots, .arc, .pin-a, .stems line).dim { opacity: 0.28; }
+.pin { position: absolute; z-index: 1; display: flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; cursor: pointer; transform: translate(-50%, -50%); }
+/* The flag is small, so the button answers a little beyond it. */
+.pin::before { content: ""; position: absolute; inset: -2px; }
+.pin .flag { display: block; width: 18px; height: 13px; border-radius: 2px; box-shadow: 0 0 0 1px var(--panel), 0 1px 3px rgba(0, 0, 0, 0.35); }
+.pin[aria-pressed="true"] .flag { box-shadow: 0 0 0 1px var(--panel), 0 0 0 2.5px var(--text); }
+/* Touch screens keep :hover on the last thing tapped, which would leave a deselected flag looking selected. */
+@media (hover: hover) {
+  .pin:hover .flag { box-shadow: 0 0 0 1px var(--panel), 0 0 0 2.5px var(--text); }
+}
+.pin.dim .flag { opacity: 0.4; }
+.pin-c { font-size: 11px; font-weight: 700; line-height: 13px; text-shadow: 0 0 2px var(--panel), 0 0 2px var(--panel), 0 0 3px var(--panel); }
+.pin-c:empty { display: none; }
+.pin-a { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 1.5px var(--panel); pointer-events: none; }
+.map .tip { min-width: 0; max-width: min(280px, 100%); }
+.tip-h { column-gap: 0; margin-bottom: 2px; color: var(--muted); }
+.tip-h span:first-child b { color: var(--text); }
+.tip-r { display: flex; justify-content: space-between; gap: 14px; white-space: nowrap; }
+.tip-r span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tip-r.out span:first-child, .tip-m { color: var(--muted); }
 
-.tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; margin: 20px 0 12px; }
-.tools .view { margin-left: auto; }
+/* The view switch floats, so only the first line of filters gives way to it and a long country row gets the
+   full width underneath. */
+.tools { min-height: 30px; margin: 20px -12px 4px 0; }
+.tools::after { content: ""; display: block; clear: both; }
+.tools .seg { vertical-align: top; margin: 0 12px 8px 0; }
+.tools .scroll { max-width: calc(100% - 12px); }
+.tools .view { float: right; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(272px, 1fr)); gap: 16px; }
 .card { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 16px; }
@@ -327,7 +361,7 @@ svg line.gl { stroke: var(--line); stroke-width: 1; }
 }
 @container (max-width: 960px) {
   .hero { grid-template-columns: minmax(0, 1fr); }
-  .map { order: -1; max-width: 620px; justify-self: center; }
+  .map { order: -1; }
 }
 @container (min-width: 641px) and (max-width: 1040px) {
   .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -340,7 +374,8 @@ svg line.gl { stroke: var(--line); stroke-width: 1; }
   .charts { grid-template-columns: minmax(0, 1fr); }
   .ltiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi-v { font-size: 22px; }
-  .map { max-width: none; }
+  .map { padding: 10px 12px 12px; }
+  .pin .flag { width: 16px; height: 12px; }
 }
 
 @media (max-width: 880px) {

@@ -1,7 +1,8 @@
 /* Preview-only stubs for fetch and WebSocket.
    Query: theme=dark|light (visitor's choice)  pref=dark|light|auto (site default; unset leaves the theme's own fallback)
           state=edge|many|empty  view=cards|table  bg=mock (worker-style wallpaper)  anon=1 (history over 24h answers 401)
-          lat=0 (latency details off)  wsmin=<minutes> (socket lifetime)  fail=config|servers  debug=1 (list requests) */
+          lat=0 (latency details off)  wsmin=<minutes> (socket lifetime)  fail=config|servers  debug=1 (list requests)
+          map=a|b|c (theme_options.map) */
 (function (w) {
   'use strict';
 
@@ -50,7 +51,7 @@
     version: '2.7.12', is_public: false, authorization: true, turnstile_enabled: false, turnstile_site_key: '',
     custom_ct_name: '中華電信', custom_cu_name: '台灣大哥大', custom_cm_name: '遠傳', custom_bd_name: '學術網路',
     site_title: '主機監控', preferred_theme: q.get('pref') || '', default_language: 'auto',
-    theme_options: {}, verified: false, turnstile_verified: null, frontend_ws_timeout_minutes: Number(q.get('wsmin')) || 0,
+    theme_options: q.get('map') ? { map: q.get('map') } : {}, verified: false, turnstile_verified: null, frontend_ws_timeout_minutes: Number(q.get('wsmin')) || 0,
     long_history_points: 120, latency_window: { points: 20, hours: 2 }
   };
 

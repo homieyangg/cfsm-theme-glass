@@ -165,7 +165,7 @@
     var sysBox = el('div', { class: 'panel facts' });
     var infoBox = el('div', { class: 'panel facts' });
     var latBox = el('div', { class: 'ltiles' });
-    var latSec = section('延遲', latBox);
+    var latSec = section('延遲', latBox, GT.keys(el('div', { class: 'keys' }), GT.latKeys()));
     var rangeBox = el('div', { class: 'seg scroll', role: 'group', 'aria-label': '時間範圍' });
     var noteBox = el('div', { class: 'note', hidden: true });
     var wideBox = el('div', { class: 'panel chart-card wide', hidden: true });
@@ -242,7 +242,7 @@
         var p = GT.probe(srv['ping_' + r.node.key]);
         var l = GT.probe(srv['loss_' + r.node.key]);
         GT.setText(r.val, GT.probeText(p, ' ms'));
-        r.val.className = p.state === 'timeout' ? 'bad' : '';
+        r.val.className = GT.latLevel(p);
         GT.setText(r.loss, GT.lossText(p, l));
         r.loss.className = 'll ' + GT.lossLevel(l);
         r.strip.set(srv.ping, srv.loss, r.node.key);
